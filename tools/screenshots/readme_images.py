@@ -25,6 +25,8 @@ COPIES = {
     "linux-add-cluster-password.png": "linux-add-cluster-password.png",
     "windows-password-prompt.png": "windows-password-prompt.png",
     "linux-password-prompt.png": "linux-password-prompt.png",
+    "windows-console-unreachable.png": "windows-console-unreachable.png",
+    "linux-console-unreachable.png": "linux-console-unreachable.png",
     # linux-setup.md
     "linux-prereqs-fedora.png": "linux-prereqs-fedora.png",
     "linux-prereqs-debian.png": "linux-prereqs-debian.png",

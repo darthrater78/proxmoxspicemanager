@@ -10,6 +10,11 @@ to the other where the platforms allow it.
 
 ## [Unreleased]
 
+### Added
+
+- **Console connects through**, a new choice per cluster, both apps (Edit cluster): the address from the cluster's Host URL (the default), or Proxmox's own node name. Before, the apps always let Proxmox choose, which hands the viewer the node's hostname: from a PC that can't look that name up, every console failed with remote-viewer's "Unable to connect to the graphic server".
+- **The console address is checked before the viewer opens.** If this PC can't find the name or reach port 3128, the app shows the address Proxmox gave, what went wrong (not in DNS, refused, no answer), what to fix, and buttons to switch to the other choice, try anyway or cancel. The `--connect` launchers on Linux do the same.
+
 ### Fixed
 
 - Easier-to-read text in every theme, both apps: "Stopped", grey labels and detail lines, status colours and Force stop now reach 4.5:1 contrast against the panels they sit on. The light theme (Catppuccin Latte) gained the most: its green "Running" and grey labels were well under. Colours that already passed are unchanged, and the accent keeps the theme's own shade.

@@ -1169,36 +1169,80 @@ public partial class MainWindow : Window
         if (auth == null) return;
 
         foreach (var vm in running)
+            await LaunchOneAsync(cluster, auth, vm, viewer);
+    }
+
+    // Open one VM's console. check: test the console address first, and explain (with a way
+    // out) when this PC can't reach it, instead of remote-viewer's bare "Unable to connect to
+    // the graphic server". Same flow as _launch_one in the Linux app.
+    private async Task LaunchOneAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm, string viewer,
+        bool check = true)
+    {
+        StatusLabel.Text = $"Requesting SPICE proxy for {vm.Name}...";
+        DebugLogger.Log($"[SPICE] Launching VM {vm.VmId} ({vm.Name}) on {cluster.Name}, " +
+            $"console via {(cluster.ConsoleViaProxmox ? "proxmox" : "host")}");
+
+        var proxyJson = await ProxmoxApi.RequestAsync(
+            cluster.Host,
+            $"/api2/json/nodes/{vm.Node}/qemu/{vm.VmId}/spiceproxy",
+            "POST", auth, ConsoleCheck.RequestBody(cluster));
+
+        if (proxyJson?.TryGetProperty("data", out var data) != true || data.ValueKind != JsonValueKind.Object)
         {
-            StatusLabel.Text = $"Requesting SPICE proxy for {vm.Name}...";
-
-            var proxyJson = await ProxmoxApi.RequestAsync(
-                cluster.Host,
-                $"/api2/json/nodes/{vm.Node}/qemu/{vm.VmId}/spiceproxy",
-                "POST", auth);
-
-            if (proxyJson?.TryGetProperty("data", out var data) != true)
-            {
-                StatusLabel.Text = $"Failed to get SPICE proxy for VM {vm.VmId}";
-                continue;
-            }
-
-            var vvContent = "[virt-viewer]\n";
-            foreach (var prop in data.EnumerateObject())
-            {
-                var key = prop.Name.Replace("_", "-");
-                var val = prop.Value.ValueKind == JsonValueKind.Number
-                    ? prop.Value.GetRawText()
-                    : prop.Value.GetString() ?? "";
-                vvContent += $"{key}={val}\n";
-            }
-            vvContent += "delete-this-file=1\n";
-
-            var vvPath = ViewerService.WriteVvFile(vvContent);
-
-            ViewerService.LaunchSpice(viewer, vvPath);
-            StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
+            StatusLabel.Text = $"Failed to get SPICE proxy for VM {vm.VmId}";
+            return;
         }
+
+        var proxy = data.TryGetProperty("proxy", out var p) && p.ValueKind == JsonValueKind.String
+            ? p.GetString() ?? "" : "";
+        if (check)
+        {
+            StatusLabel.Text = $"Checking the console address for {vm.Name}...";
+            var problem = await ConsoleCheck.ProblemAsync(proxy);
+            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: {problem ?? "reachable"}");
+            if (problem != null)
+            {
+                StatusLabel.Text = $"Can't reach the console address for {vm.Name}";
+                var dlg = new Dialogs.ConsoleUnreachableDialog(cluster, proxy, problem) { Owner = this };
+                dlg.ShowDialog();
+                switch (dlg.Choice)
+                {
+                    case Dialogs.ConsoleChoice.Switch:
+                        cluster.ConsoleAddress = cluster.ConsoleViaProxmox ? "host" : "proxmox";
+                        SaveConfig();
+                        DebugLogger.Log($"[SPICE] {cluster.Name}: console via {cluster.ConsoleAddress} " +
+                            "(chosen after a failed check)");
+                        await LaunchOneAsync(cluster, auth, vm, viewer);
+                        return;
+                    case Dialogs.ConsoleChoice.Anyway:
+                        await LaunchOneAsync(cluster, auth, vm, viewer, check: false);
+                        return;
+                    default:
+                        StatusLabel.Text = "Console not opened";
+                        return;
+                }
+            }
+        }
+        else
+        {
+            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: not checked");
+        }
+
+        var vvContent = "[virt-viewer]\n";
+        foreach (var prop in data.EnumerateObject())
+        {
+            var key = prop.Name.Replace("_", "-");
+            var val = prop.Value.ValueKind == JsonValueKind.Number
+                ? prop.Value.GetRawText()
+                : prop.Value.GetString() ?? "";
+            vvContent += $"{key}={val}\n";
+        }
+        vvContent += "delete-this-file=1\n";
+
+        var vvPath = ViewerService.WriteVvFile(vvContent);
+
+        ViewerService.LaunchSpice(viewer, vvPath);
+        StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
     }
 
     // ── Snapshots ──────────────────────────────────────────────────────────

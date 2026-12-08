@@ -108,6 +108,17 @@ Enter the name, any of the hosts in the cluster, and how to log in.
 |---|---|
 | ![The Add Cluster dialog on Windows with Password selected and the username spice@pve](docs/screenshots/windows-add-cluster-password.png) | ![The Add Cluster dialog on Linux with Password selected](docs/screenshots/linux-add-cluster-password.png) |
 
+**Console connects through** decides which address the console viewer (remote-viewer) connects to. Proxmox's SPICE proxy listens on port 3128 of every node, separately from the web interface on 8006.
+
+- **The host address above** (the default) uses the address from the Host URL, as the Proxmox web interface does. If this PC can reach Proxmox at all, this usually works.
+- **Proxmox's node name** lets Proxmox choose: it gives the node's own name, from its hostname setting (for example `pve1.home.arpa`). That only works if this PC can look the name up, through your DNS server or its hosts file.
+
+Before a console opens, the app checks that the address Proxmox gave can be reached on port 3128. If it can't, the app says which address and why, instead of the viewer's "Unable to connect to the graphic server", and offers to switch to the other choice or try anyway:
+
+| Windows | Linux |
+|---|---|
+| ![The console address check failing on Windows: Proxmox told the viewer to connect through pve1.home.arpa:3128, which this PC can't find in DNS](docs/screenshots/windows-console-unreachable.png) | ![The same message on Linux](docs/screenshots/linux-console-unreachable.png) |
+
 When the app first connects to the cluster, it asks for the password:
 
 | Windows | Linux |

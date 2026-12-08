@@ -68,6 +68,16 @@ public class ClusterConfig
     [JsonPropertyName("tls_fingerprint")]
     public string? TlsFingerprint { get; set; }
 
+    // Which address remote-viewer is sent to: "host" (the Host URL's address, as the
+    // Proxmox web UI does; also when missing) or "proxmox" (the node's own name, which a PC
+    // outside the cluster's network often can't resolve). Same field in the Linux app.
+    [JsonPropertyName("console_address")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConsoleAddress { get; set; }
+
+    [JsonIgnore]
+    public bool ConsoleViaProxmox => ConsoleAddress == "proxmox";
+
     [JsonPropertyName("token_secret_enc")]
     public string? TokenSecretEnc { get; set; }
 

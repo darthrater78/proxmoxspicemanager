@@ -28,7 +28,7 @@ Both apps share one version, and every release carries both files.
 
 - **Several clusters**, each logging in with an API token (stored securely) or a username and password (asked for, never saved)
 - **Every SPICE-enabled VM** across a cluster's nodes, grouped by node or in one flat list; search, filter to running or stopped, and sort by any column
-- **One-click consoles** from a VM's Connect button, a double-click or Enter
+- **One-click consoles** from a VM's Connect button, a double-click or Enter. The console address is checked first, with a clear message and a fix when this PC can't reach it
 - **Guest addresses** per network adapter from the QEMU guest agent, with an IPv6 toggle
 - **Power and snapshots:** start, shut down, reboot, force stop, and create, roll back or delete snapshots; select several VMs with Ctrl- or Shift-click to act on them together. The list refreshes as soon as Proxmox finishes the task
 - **Keyboard shortcuts:** Enter opens the console, S starts, Shift+S shuts down, R reboots, P opens snapshots, Ctrl+. force stops, / searches, F5 refreshes
@@ -96,6 +96,7 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 | Address shows "agent error" | The agent is enabled but not answering: install and start `qemu-guest-agent` inside the VM. Addresses also need the `VM.GuestAgent.Audit` permission |
 | "Token secret not found" | Edit the cluster and enter the token secret again |
 | Console opens black, or no shared clipboard | Install the guest tools inside the VM: `virtio-win-guest-tools.exe` from the VirtIO ISO on Windows, `spice-vdagent` on Linux (it needs a graphical session). See [proxmox-setup.md](proxmox-setup.md#change-the-display) |
+| "Unable to connect to the graphic server" | The viewer couldn't reach the console address Proxmox gave. The app now checks it first and says which address failed; see [Console connects through](proxmox-setup.md#app-setup). Port 3128 must be open from this PC to Proxmox |
 | remote-viewer not found | Install virt-viewer (Getting started, step 2) and restart the app |
 
 **Shut down** asks the guest OS to shut down (it must handle ACPI). **Force stop** ends the VM at once, like pulling the plug.

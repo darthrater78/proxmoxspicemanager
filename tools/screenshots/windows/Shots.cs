@@ -210,6 +210,15 @@ static class Program
         Pump(600);
         Capture(prompt, Path.Combine(outDir, "windows-password-prompt.png"));
         prompt.Close();
+
+        // The console address check failing, for a cluster whose node name isn't in this PC's DNS
+        var unreachable = new ProxmoxSpiceManager.Dialogs.ConsoleUnreachableDialog(
+            new ClusterConfig { Name = "Homelab", Host = "https://192.168.1.10:8006", ConsoleAddress = "proxmox" },
+            "http://pve1.home.arpa:3128", "This PC can't find that name in DNS.") { Owner = w };
+        unreachable.Show();
+        Pump(600);
+        Capture(unreachable, Path.Combine(outDir, "windows-console-unreachable.png"));
+        unreachable.Close();
         Log("add cluster captured");
     }
 

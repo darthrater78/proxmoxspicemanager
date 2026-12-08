@@ -462,6 +462,66 @@ def wait_for_task(host: str, auth: Json, upid: Any, timeout: float = 180) -> str
     return "still running after 3 minutes"
 
 
+# Which address remote-viewer is sent to, per cluster ("console_address"):
+#   "host"     the address in the cluster's Host URL, as the Proxmox web UI does (default)
+#   "proxmox"  whatever Proxmox chooses: the node's own name from its hostname setting,
+#              which a PC outside the cluster's network often can't resolve
+CONSOLE_VIA_HOST, CONSOLE_VIA_PROXMOX = "host", "proxmox"
+
+
+def console_mode(cluster: Json) -> str:
+    return CONSOLE_VIA_PROXMOX if cluster.get("console_address") == CONSOLE_VIA_PROXMOX \
+        else CONSOLE_VIA_HOST
+
+
+def spice_proxy_body(host: str) -> bytes:
+    """The spiceproxy POST body: point remote-viewer at the address this app already
+    reaches Proxmox on, as the Proxmox web UI does. Left to itself, Proxmox names the
+    VM's node, which a client outside the cluster often cannot resolve or reach."""
+    name = urllib.parse.urlparse(host).hostname or ""
+    return urllib.parse.urlencode({"proxy": name}).encode() if name else b""
+
+
+def spice_request_body(cluster: Json) -> bytes:
+    return spice_proxy_body(cluster["host"]) if console_mode(cluster) == CONSOLE_VIA_HOST else b""
+
+
+def proxy_address(proxy: str) -> tuple[str, int]:
+    """(host, port) of the proxy URL in Proxmox's spiceproxy answer, e.g. http://pve:3128."""
+    parsed = urllib.parse.urlparse(proxy if "://" in proxy else f"http://{proxy}")
+    try:
+        port = parsed.port or 3128
+    except ValueError:
+        port = 3128
+    return parsed.hostname or "", port
+
+
+def console_proxy_problem(proxy: str, timeout: float = 3) -> str | None:
+    """Why remote-viewer won't reach Proxmox's SPICE proxy from this PC, or None if it can.
+    Looks the name up and opens (then closes) a TCP connection; nothing is sent."""
+    host, port = proxy_address(proxy)
+    if not host:
+        return "Proxmox didn't say which address to use."
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        return "This PC can't find that name in DNS."
+    problem = None
+    for family, kind, proto, _, addr in infos[:2]:  # at most two tries, so at most 2x timeout
+        try:
+            with socket.socket(family, kind, proto) as sock:
+                sock.settimeout(timeout)
+                sock.connect(addr)
+            return None
+        except socket.timeout:
+            problem = f"Nothing answered on port {port}: a firewall may be blocking it."
+        except ConnectionRefusedError:
+            problem = f"The connection to port {port} was refused."
+        except OSError as e:
+            problem = f"Can't connect: {e.strerror or e}."
+    return problem
+
+
 def write_vv_file(spice_data: Json) -> str:
     """A remote-viewer connection file from Proxmox's spiceproxy answer; returns its path.
     Created private (0600); remote-viewer deletes it once read (delete-this-file)."""
@@ -530,7 +590,7 @@ class ClusterDialog(tk.Toplevel):
         self._get_secret_fn = get_secret_fn
 
         self.title("Edit Cluster" if cluster else "Add Cluster")
-        self.geometry("500x510")
+        self.geometry("500x590")
         self.resizable(True, True)
         self.transient(parent)
         self.grab_set()
@@ -614,6 +674,26 @@ class ClusterDialog(tk.Toplevel):
         )
         self.token_secret_entry.pack(fill="x", pady=(0, 8), ipady=6)
 
+        tk.Label(main, text="CONSOLE CONNECTS THROUGH", **lbl).grid(
+            row=8, column=0, sticky="w", pady=(4, 4)
+        )
+        self.console_var = tk.StringVar(value=console_mode(cluster or {}))
+        console_frame = tk.Frame(main, bg=C["base"])
+        console_frame.grid(row=9, column=0, sticky="w")
+        console_radio = dict(radio_cfg, command=None)
+        tk.Radiobutton(
+            console_frame, text="The host address above", variable=self.console_var,
+            value=CONSOLE_VIA_HOST, **console_radio,
+        ).pack(side="left", padx=(0, 20))
+        tk.Radiobutton(
+            console_frame, text="Proxmox's node name", variable=self.console_var,
+            value=CONSOLE_VIA_PROXMOX, **console_radio,
+        ).pack(side="left")
+        tk.Label(
+            main, text="The node name only works if this PC can find it in DNS.",
+            bg=C["base"], fg=C["subtext0"], font=(FONT, 9), anchor="w",
+        ).grid(row=10, column=0, sticky="w", pady=(2, 0))
+
         self.pass_frame = tk.Frame(main, bg=C["base"])
         self.pass_frame.columnconfigure(0, weight=1)
         tk.Label(self.pass_frame, text="USERNAME", **lbl).pack(
@@ -624,7 +704,7 @@ class ClusterDialog(tk.Toplevel):
         self.user_entry.insert(0, "root@pam")
 
         btn_frame = tk.Frame(main, bg=C["base"])
-        btn_frame.grid(row=8, column=0, sticky="e", pady=(20, 0))
+        btn_frame.grid(row=11, column=0, sticky="e", pady=(20, 0))
 
         HoverButton(
             btn_frame, text="Cancel", command=self.destroy,
@@ -706,10 +786,73 @@ class ClusterDialog(tk.Toplevel):
             "name": name, "host": host, "auth_method": auth_method,
             "token_id": self.token_id_entry.get().strip(),
             "username": self.user_entry.get().strip(),
+            "console_address": self.console_var.get(),
         }
         # A pin belongs to the host it was confirmed for
         if self._pin and (self.original_name is None or host == self._original_host):
             self.result["tls_fingerprint"] = self._pin
+        self.destroy()
+
+
+class ConsoleUnreachableDialog(tk.Toplevel):
+    """Shown instead of remote-viewer's "Unable to connect to the graphic server" when the
+    console address Proxmox gave can't be reached. result: "switch", "anyway" or None."""
+
+    def __init__(self, parent, cluster, proxy, problem):
+        super().__init__(parent)
+        self.result = None
+        host, port = proxy_address(proxy)
+        via_host = console_mode(cluster) == CONSOLE_VIA_HOST
+        server = urllib.parse.urlparse(cluster["host"]).hostname or cluster["host"]
+
+        self.title("Console address unreachable")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.configure(bg=C["base"])
+        tk.Frame(self, bg=C["mauve"], height=3).pack(fill="x")
+        main = tk.Frame(self, bg=C["base"], padx=24, pady=20)
+        main.pack(fill="both", expand=True)
+
+        def text(value, gap=(0, 0), **kw):
+            opts = {"bg": C["base"], "fg": C["text"], "font": (FONT, 10), "anchor": "w",
+                    "justify": "left", "wraplength": 440}
+            opts.update(kw)
+            tk.Label(main, text=value, **opts).pack(fill="x", pady=gap)
+
+        text("Proxmox told the viewer to connect through")
+        text(f"{host}:{port}", font=(MONO, 11, "bold"), gap=6)
+        text(problem, fg=C["subtext0"])
+        if via_host:
+            advice = (f"This is the server address from {cluster['name']}'s settings. Check that "
+                      f"port {port} is open between this PC and the server: Proxmox's SPICE proxy "
+                      "listens there. Or try Proxmox's own node name instead.")
+            switch = "Use Proxmox's node name"
+        else:
+            advice = (f"This is the node's own name, from its hostname setting in Proxmox. Make sure "
+                      f"{host} has an entry in your DNS server, or in this PC's hosts file, pointing "
+                      f"at the Proxmox server. Or connect through the address this app uses, "
+                      f"{server}, instead.")
+            switch = "Use server address"
+        text(advice, gap=(12, 0))
+
+        buttons = tk.Frame(main, bg=C["base"])
+        buttons.pack(fill="x", pady=(20, 0))
+        plain = {"relief": "flat", "padx": 14, "pady": 6, "font": (FONT, 10)}
+        HoverButton(buttons, text="Cancel", command=self.destroy, bg=C["surface1"], fg=C["text"],
+                    hover_bg=C["surface2"], **plain).pack(side="right", padx=(8, 0))
+        HoverButton(buttons, text="Try anyway", command=lambda: self._done("anyway"),
+                    bg=C["surface1"], fg=C["text"], hover_bg=C["surface2"],
+                    **plain).pack(side="right", padx=(8, 0))
+        HoverButton(buttons, text=switch, command=lambda: self._done("switch"),
+                    bg=C["blue"], fg=C["crust"], hover_bg=C["sapphire"], hover_fg=C["crust"],
+                    relief="flat", padx=14, pady=6,
+                    font=(FONT, 10, "bold")).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+        self.wait_window()
+
+    def _done(self, choice):
+        self.result = choice
         self.destroy()
 
 
@@ -3468,9 +3611,12 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for vm in running:
             self._launch_one(cluster, auth, vm)
 
-    def _launch_one(self, cluster, auth, vm):
+    def _launch_one(self, cluster, auth, vm, check=True):
+        """Open one VM's console. check: test the console address first, and explain
+        (with a way out) when this PC can't reach it, instead of remote-viewer's
+        bare "Unable to connect to the graphic server"."""
         DebugLogger.log(f"[SPICE] Launching VM {vm['vmid']} ({vm['name']}) "
-                        f"on {cluster.get('name', '?')}")
+                        f"on {cluster.get('name', '?')}, console via {console_mode(cluster)}")
         self.status_label.config(text=f"Connecting to {vm['name']}...", fg=C["yellow"])
         self.update_idletasks()
 
@@ -3478,7 +3624,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             data = api_request(
                 cluster["host"],
                 f"/api2/json/nodes/{vm['node']}/qemu/{vm['vmid']}/spiceproxy",
-                method="POST", auth=auth,
+                method="POST", auth=auth, data=spice_request_body(cluster),
             )
             spice_data = data.get("data")
 
@@ -3488,6 +3634,14 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                     self.status_label.config(text="Connection failed", fg=C["red"]),
                     messagebox.showerror("SPICE Error", err, parent=self),
                 ))
+                return
+
+            proxy = str(spice_data.get("proxy", ""))
+            problem = console_proxy_problem(proxy) if check else None
+            DebugLogger.log(f"[SPICE] Console address {proxy or '(none)'}: {problem or 'reachable'}"
+                            if check else f"[SPICE] Console address {proxy or '(none)'}: not checked")
+            if problem:
+                self._post(lambda: self._console_unreachable(cluster, auth, vm, proxy, problem))
                 return
 
             viewer = self._platform_find_viewer()
@@ -3524,6 +3678,22 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                 ))
 
         threading.Thread(target=connect, daemon=True).start()
+
+    def _console_unreachable(self, cluster, auth, vm, proxy, problem):
+        self.status_label.config(text=f"Can't reach the console address for {vm['name']}",
+                                 fg=C["red"])
+        choice = ConsoleUnreachableDialog(self, cluster, proxy, problem).result
+        if choice == "switch":
+            cluster["console_address"] = (CONSOLE_VIA_PROXMOX if console_mode(cluster) == CONSOLE_VIA_HOST
+                                          else CONSOLE_VIA_HOST)
+            self._save_config()
+            DebugLogger.log(f"[SPICE] {cluster.get('name', '?')}: console via "
+                            f"{cluster['console_address']} (chosen after a failed check)")
+            self._launch_one(cluster, auth, vm)
+        elif choice == "anyway":
+            self._launch_one(cluster, auth, vm, check=False)
+        else:
+            self.status_label.config(text="Console not opened", fg=C["subtext0"])
 
     # ── Power Actions ────────────────────────────────────────────────────────
     def _vm_power_action(self, action, action_label):
@@ -4429,8 +4599,8 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
                           "renamed or removed in the manager; export the launcher again.")
     auth = _launcher_auth(root, cluster)
 
-    def call(endpoint, method="GET"):
-        return api_request(cluster["host"], endpoint, method=method, auth=auth)
+    def call(endpoint, method="GET", data=None):
+        return api_request(cluster["host"], endpoint, method=method, auth=auth, data=data)
 
     data = call("/api2/json/cluster/resources?type=vm")
     if "tls_untrusted" in data:
@@ -4443,9 +4613,29 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
     name, base = vm.get("name", str(vmid)), f"/api2/json/nodes/{vm['node']}/qemu/{vmid}"
     if vm.get("status") != "running":
         _launcher_start(root, call, name, base)
-    spice = call(f"{base}/spiceproxy", "POST")
-    if "error" in spice or not (spice.get("data") or {}).get("type"):
-        raise _LaunchStop(f"Couldn't open the console of {name}: {spice.get('error', 'no SPICE answer')}")
+    check = True
+    while True:
+        spice = call(f"{base}/spiceproxy", "POST", spice_request_body(cluster))
+        if "error" in spice or not (spice.get("data") or {}).get("type"):
+            raise _LaunchStop(f"Couldn't open the console of {name}: {spice.get('error', 'no SPICE answer')}")
+        proxy = str(spice["data"].get("proxy", ""))
+        problem = console_proxy_problem(proxy) if check else None
+        if not problem:
+            break
+        choice = ConsoleUnreachableDialog(root, cluster, proxy, problem).result
+        if choice is None:
+            raise _LaunchStop(None)
+        if choice == "anyway":
+            check = False
+            continue
+        cluster["console_address"] = (CONSOLE_VIA_PROXMOX if console_mode(cluster) == CONSOLE_VIA_HOST
+                                      else CONSOLE_VIA_HOST)
+        # Saved into the file as it is now, so a manager window that saved since isn't undone
+        latest = load_config(CONFIG_FILE)
+        for saved in latest.get("clusters", []):
+            if saved.get("name") == cluster_name:
+                saved["console_address"] = cluster["console_address"]
+        save_config(latest)
     viewer = shutil.which("remote-viewer")
     if not viewer:
         raise _LaunchStop("remote-viewer isn't installed (package virt-viewer).")
