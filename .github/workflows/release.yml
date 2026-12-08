@@ -41,7 +41,7 @@ jobs:
           esac
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
             echo "::error::Tag $GITHUB_REF_NAME is not on $DEFAULT_BRANCH. Releases come from the default branch only."
-            echo "Use a pre-release tag (for example v3.1.0-dev.1) to build from a branch." >&2
+            echo "Use a pre-release tag (for example v2026.12.08-dev.1) to build from a branch." >&2
             exit 1
           fi
 
@@ -109,8 +109,11 @@ jobs:
         run: |
           set -euo pipefail
           version="$(bash scripts/version.sh)"
-          # A pre-release tag (v3.1.0-dev.1) must still name the declared version.
-          if [ "v${version}" != "${TAG%%-*}" ]; then
+          # A pre-release tag (v2026.12.08-dev.1) must still name the declared version.
+          # Only a named pre-release suffix is dropped: in v2026.12.08-2, "-2" is the version.
+          release="$TAG"
+          case "$TAG" in *-dev.*|*-alpha.*|*-beta.*|*-rc.*) release="${TAG%-*.*}" ;; esac
+          if [ "v${version}" != "$release" ]; then
             echo "::error::Tag $TAG is on a commit that declares ${version}. Merge the release first, then tag the merged commit."
             exit 1
           fi
@@ -142,8 +145,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          version="${version%%-*}"
-          # Everything under "## [X.Y.Z]" up to the next level-2 heading.
+          case "$version" in *-dev.*|*-alpha.*|*-beta.*|*-rc.*) version="${version%-*.*}" ;; esac
+          # Everything under "## [<version>]" up to the next level-2 heading.
           awk -v h="## [${version}]" '
             index($0, h) == 1 { flag = 1; next }
             flag && /^## / { exit }

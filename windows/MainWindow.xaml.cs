@@ -29,14 +29,17 @@ public partial class MainWindow : Window
     private List<string> _offlineNodes = [];  // named in the summary; their VMs aren't listed
 
     // Single source of truth for the version is <Version> in the csproj.
+    // The <Version> from the csproj as written (2026.12.08, 2026.12.08-2), without the "+commit"
+    // the SDK appends; the assembly version would drop the zero and the -2
     private static readonly string AppVersion =
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(
+            typeof(MainWindow).Assembly)?.InformationalVersion ?? "0.0.0").Split('+')[0];
 
     public MainWindow()
     {
         InitializeComponent();
         Title = $"Proxmox SPICE Manager v{AppVersion}";
-        VersionText.Text = $"for Proxmox VE · v{AppVersion}";
+        VersionText.Text = $"Proxmox VE · v{AppVersion}";
         ReleaseNotesLink.ToolTip = $"What's new in v{AppVersion}";
         _config = ConfigService.Load();
         _config.NoteOptions ??= [];
@@ -1203,25 +1206,8 @@ public partial class MainWindow : Window
             DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: {problem ?? "reachable"}");
             if (problem != null)
             {
-                StatusLabel.Text = $"Can't reach the console address for {vm.Name}";
-                var dlg = new Dialogs.ConsoleUnreachableDialog(cluster, proxy, problem) { Owner = this };
-                dlg.ShowDialog();
-                switch (dlg.Choice)
-                {
-                    case Dialogs.ConsoleChoice.Switch:
-                        cluster.ConsoleAddress = cluster.ConsoleViaProxmox ? "host" : "proxmox";
-                        SaveConfig();
-                        DebugLogger.Log($"[SPICE] {cluster.Name}: console via {cluster.ConsoleAddress} " +
-                            "(chosen after a failed check)");
-                        await LaunchOneAsync(cluster, auth, vm, viewer);
-                        return;
-                    case Dialogs.ConsoleChoice.Anyway:
-                        await LaunchOneAsync(cluster, auth, vm, viewer, check: false);
-                        return;
-                    default:
-                        StatusLabel.Text = "Console not opened";
-                        return;
-                }
+                await ConsoleUnreachableAsync(cluster, auth, vm, viewer, proxy, problem);
+                return;
             }
         }
         else
@@ -1229,24 +1215,52 @@ public partial class MainWindow : Window
             DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: not checked");
         }
 
-        var vvContent = "[virt-viewer]\n";
-        foreach (var prop in data.EnumerateObject())
-        {
-            var key = prop.Name.Replace("_", "-");
-            var val = prop.Value.ValueKind == JsonValueKind.Number
-                ? prop.Value.GetRawText()
-                : prop.Value.GetString() ?? "";
-            vvContent += $"{key}={val}\n";
-        }
-        vvContent += "delete-this-file=1\n";
-        if (_config.ConsoleFullscreen)
-            vvContent += "fullscreen=1\n";
-
         await PrepareConsoleDisplayAsync(cluster, auth, vm);
-        var vvPath = ViewerService.WriteVvFile(vvContent);
+        var vvPath = ViewerService.WriteVvFile(VvContent(data, _config.ConsoleFullscreen));
 
         ViewerService.LaunchSpice(viewer, vvPath);
         StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
+    }
+
+    // The console address failed its check: explain, then switch, try anyway or stop
+    private async Task ConsoleUnreachableAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm, string viewer,
+        string proxy, string problem)
+    {
+        StatusLabel.Text = $"Can't reach the console address for {vm.Name}";
+        var dlg = new Dialogs.ConsoleUnreachableDialog(cluster, proxy, problem) { Owner = this };
+        dlg.ShowDialog();
+        switch (dlg.Choice)
+        {
+            case Dialogs.ConsoleChoice.Switch:
+                cluster.ConsoleAddress = cluster.ConsoleViaProxmox ? "host" : "proxmox";
+                SaveConfig();
+                DebugLogger.Log($"[SPICE] {cluster.Name}: console via {cluster.ConsoleAddress} (chosen after a failed check)");
+                await LaunchOneAsync(cluster, auth, vm, viewer);
+                break;
+            case Dialogs.ConsoleChoice.Anyway:
+                await LaunchOneAsync(cluster, auth, vm, viewer, check: false);
+                break;
+            default:
+                StatusLabel.Text = "Console not opened";
+                break;
+        }
+    }
+
+    // A remote-viewer connection file from Proxmox's spiceproxy answer
+    private static string VvContent(JsonElement data, bool fullscreen)
+    {
+        var vv = new System.Text.StringBuilder("[virt-viewer]\n");
+        foreach (var prop in data.EnumerateObject())
+        {
+            var value = prop.Value.ValueKind == JsonValueKind.Number
+                ? prop.Value.GetRawText()
+                : prop.Value.GetString() ?? "";
+            vv.Append($"{prop.Name.Replace("_", "-")}={value}\n");
+        }
+        vv.Append("delete-this-file=1\n");
+        if (fullscreen)
+            vv.Append("fullscreen=1\n");
+        return vv.ToString();
     }
 
     // ── Snapshots ──────────────────────────────────────────────────────────

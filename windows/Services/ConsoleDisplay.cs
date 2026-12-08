@@ -111,7 +111,7 @@ public static partial class ConsoleDisplay
                 lines.Insert(last + 1, $"{key}={value}");
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var tmp = path + ".tmp";
+        var tmp = Path.Combine(Path.GetDirectoryName(path)!, ".settings-" + Path.GetRandomFileName());
         File.WriteAllText(tmp, string.Join("\n", lines) + "\n");
         File.Move(tmp, path, overwrite: true);
     }
@@ -171,8 +171,10 @@ public static partial class ConsoleDisplay
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
 }

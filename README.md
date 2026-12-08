@@ -7,7 +7,7 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Current version: 3.0.0** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v3.0.0) · [Changelog](CHANGELOG.md)
+**Current version: 2026.12.08** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.08) · [Changelog](CHANGELOG.md)
 
 ![The Windows app: clusters on the left, the VMs of the selected cluster grouped by node, and the selected VM's details and actions on the right](docs/screenshots/windows-main.png)
 
@@ -78,6 +78,31 @@ sha256sum -c SHA256SUMS --ignore-missing
 gh attestation verify Proxmox-SPICE-Manager.exe -R darthrater78/proxmoxspicemanager
 gh attestation verify proxmox-spice-manager.py -R darthrater78/proxmoxspicemanager
 ```
+
+## Security architecture
+
+How the apps were built with regard to security, in statements you can check against the code. Both apps follow the same design.
+
+**Design**
+
+- **What is trusted.** The only server is the Proxmox host in a cluster's Host URL, over `https://` only (plain `http://` is refused). Its certificate is either signed by a CA the system trusts or pinned by SHA-256 fingerprint after you confirm it; the pin is checked during the TLS handshake, before a token or password is sent. TLS 1.2 is the minimum. Permissions are Proxmox's own: the apps can do only what the token or user can.
+- **Stored at rest:**
+  - *Config* (`connections.json`, owner-only on Linux): clusters, settings and notes, no secret in plain text.
+  - *API token secrets:* the OS keyring on Linux; DPAPI-encrypted for your Windows account on Windows.
+  - *Passwords:* never stored. Proxmox's login ticket is kept in memory only and renewed hourly.
+  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux; in your own temp folder on Windows), and deleted by remote-viewer once read.
+  - *remote-viewer's settings file:* the apps write only monitor numbers and VM UUIDs into it, nothing secret.
+  - *Debug log* (off by default): events and timings, never secrets, tickets or passwords.
+  - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
+- **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
+- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors.
+- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
+
+**Changes** (newest first)
+
+- 2026-12-08, 2026.12.08: Windows moved off .NET 8, which stopped getting security fixes on 2026-11-10, to .NET 10 LTS. The screenshot tool (dev only, not shipped) moved to Pillow 13 to clear 39 advisories. The new console address check and monitor settings were reviewed with no findings; virt-viewer's settings are rewritten atomically through an unpredictable temporary file, and the Windows monitor lookup loads user32 from System32 only.
+- 2026-09-29, 3.0.0: Linux TLS contexts require TLS 1.2 or newer (an old Python could negotiate 1.0/1.1).
+- 2026-09-28, 3.0.0: skipping TLS verification replaced by certificate pinning, both apps; Windows import encrypts token secrets with DPAPI instead of saving them in plain text; `https://` enforced on save and for password login; remote-viewer looked up in install folders before `PATH`, skipping relative `PATH` entries; `.vv` files given unpredictable names and created exclusively; CI added with pinned actions, required checks on main, Dependabot and dependency review.
 
 ## Configuration
 

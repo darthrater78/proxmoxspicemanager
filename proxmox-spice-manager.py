@@ -9,7 +9,7 @@ Dependencies: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
 Install on Fedora:  sudo dnf install python3-tkinter python3-keyring virt-viewer
 Install on Debian:  sudo apt install python3-tk python3-keyring virt-viewer
 
-VERSION 3.0.0
+VERSION 2026.12.08
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ from tkinter import ttk, messagebox, filedialog
 from tkinter import font as tkfont
 
 APP_ID = "proxmox-spice-manager"
-APP_VERSION = "3.0.0"
+APP_VERSION = "2026.12.08"
 REPO_URL = "https://github.com/darthrater78/proxmoxspicemanager"
 
 Json = Dict[str, Any]  # a Proxmox API answer, a cluster or the config
@@ -609,10 +609,12 @@ def set_keyfile_value(path: Path, group: str, key: str, value: str) -> None:
         else:
             last = max((i for i in range(start, end) if lines[i].strip()), default=start)
             lines.insert(last + 1, f"{key}={value}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # A fresh, unpredictable name beside it, then an atomic swap
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".settings-", delete=False,
+                                     encoding="utf-8") as tmp:
+        tmp.write("\n".join(lines) + "\n")
+    os.replace(tmp.name, path)
 
 
 def vm_uuid(config_data: Json) -> str | None:
@@ -2429,7 +2431,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
     # ── Sidebar ──────────────────────────────────────────────────────────────
     def _build_sidebar(self, sidebar):
         brand = tk.Frame(sidebar, bg=C["crust"])
-        brand.pack(fill="x", padx=20, pady=(18, 22))
+        brand.pack(fill="x", padx=(20, 8), pady=(18, 22))  # room for a v2026.12.08-2
         logo = tk.Canvas(brand, width=28, height=28, bg=C["crust"], highlightthickness=0)
         round_rect(logo, 0, 0, 28, 28, 7, fill=C["accent"], outline="")
         logo.create_rectangle(8, 8, 20, 16, outline=C["on_accent"], width=1.6)
@@ -2441,7 +2443,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         tk.Label(names, text="SPICE Manager", bg=C["crust"], fg=C["text"],
                  font=(FONT, 11, "bold")).pack(anchor="w")
         version = self._get_app_version()
-        tk.Label(names, text=f"for Proxmox VE · v{version}",
+        tk.Label(names, text=f"Proxmox VE · v{version}",
                  bg=C["crust"], fg=C["subtext0"], font=(FONT, 8)).pack(anchor="w")
         links = tk.Frame(names, bg=C["crust"])
         links.pack(anchor="w", pady=(2, 0))
@@ -3900,41 +3902,45 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                 self._post(lambda: self._console_unreachable(cluster, auth, vm, proxy, problem))
                 return
 
-            viewer = self._platform_find_viewer()
-            if not viewer:
-                self._post(lambda: (
-                    self.status_label.config(text="remote-viewer not found", fg=C["red"]),
-                    messagebox.showerror(
-                        "Missing", "remote-viewer not found.\nCheck prerequisites.",
-                        parent=self,
-                    ),
-                ))
-                return
-
-            self._prepare_console_display(cluster, auth, vm)
-            vv_path = None
-            try:
-                vv_path = write_vv_file(spice_data, bool(self.config_data.get("console_fullscreen")))
-                self._platform_set_vv_permissions(vv_path)
-                self._platform_launch_viewer(viewer, vv_path)
-
-                self._post(lambda: self.status_label.config(
-                    text=f"Connected to {vm['name']} ({vm['vmid']})", fg=C["green"]
-                ))
-            except (OSError, ValueError, subprocess.SubprocessError) as e:
-                if vv_path:
-                    try:
-                        os.unlink(vv_path)
-                    except OSError:
-                        pass
-                # Bind now: Python unbinds `e` when the except block ends,
-                # before the deferred callback runs.
-                err = str(e)
-                self._post(lambda: messagebox.showerror(
-                    "Launch Error", err, parent=self
-                ))
+            self._open_viewer(cluster, auth, vm, spice_data)
 
         threading.Thread(target=connect, daemon=True).start()
+
+    def _open_viewer(self, cluster, auth, vm, spice_data):
+        """Worker thread: write the .vv for this answer and start remote-viewer."""
+        viewer = self._platform_find_viewer()
+        if not viewer:
+            self._post(lambda: (
+                self.status_label.config(text="remote-viewer not found", fg=C["red"]),
+                messagebox.showerror(
+                    "Missing", "remote-viewer not found.\nCheck prerequisites.",
+                    parent=self,
+                ),
+            ))
+            return
+
+        self._prepare_console_display(cluster, auth, vm)
+        vv_path = None
+        try:
+            vv_path = write_vv_file(spice_data, bool(self.config_data.get("console_fullscreen")))
+            self._platform_set_vv_permissions(vv_path)
+            self._platform_launch_viewer(viewer, vv_path)
+
+            self._post(lambda: self.status_label.config(
+                text=f"Connected to {vm['name']} ({vm['vmid']})", fg=C["green"]
+            ))
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            if vv_path:
+                try:
+                    os.unlink(vv_path)
+                except OSError:
+                    pass
+            # Bind now: Python unbinds `e` when the except block ends,
+            # before the deferred callback runs.
+            err = str(e)
+            self._post(lambda: messagebox.showerror(
+                "Launch Error", err, parent=self
+            ))
 
     def _vm_monitor(self, vmid) -> int | None:
         """This VM's own full-screen monitor (0 = Automatic), or None to use the app's."""
@@ -4872,6 +4878,34 @@ def _launcher_start(root: tk.Tk, call: Callable[..., Json], name: str, base: str
     raise _LaunchStop(f"{name} didn't start within a minute.")
 
 
+def _launcher_spice(root: tk.Tk, call: Callable[..., Json], cluster: Json, name: str, base: str) -> Json:
+    """Ask Proxmox for the console, checking its address like the manager does; the answer."""
+    cluster_name = cluster["name"]
+    check = True
+    while True:
+        spice = call(f"{base}/spiceproxy", "POST", spice_request_body(cluster))
+        if "error" in spice or not (spice.get("data") or {}).get("type"):
+            raise _LaunchStop(f"Couldn't open the console of {name}: {spice.get('error', 'no SPICE answer')}")
+        proxy = str(spice["data"].get("proxy", ""))
+        problem = console_proxy_problem(proxy) if check else None
+        if not problem:
+            return spice
+        choice = ConsoleUnreachableDialog(root, cluster, proxy, problem).result
+        if choice is None:
+            raise _LaunchStop(None)
+        if choice == "anyway":
+            check = False
+            continue
+        cluster["console_address"] = (CONSOLE_VIA_PROXMOX if console_mode(cluster) == CONSOLE_VIA_HOST
+                                      else CONSOLE_VIA_HOST)
+        # Saved into the file as it is now, so a manager window that saved since isn't undone
+        latest = load_config(CONFIG_FILE)
+        for saved in latest.get("clusters", []):
+            if saved.get("name") == cluster_name:
+                saved["console_address"] = cluster["console_address"]
+        save_config(latest)
+
+
 def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> None:
     cluster = next((c for c in config.get("clusters", []) if c.get("name") == cluster_name), None)
     if cluster is None:
@@ -4893,29 +4927,7 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
     name, base = vm.get("name", str(vmid)), f"/api2/json/nodes/{vm['node']}/qemu/{vmid}"
     if vm.get("status") != "running":
         _launcher_start(root, call, name, base)
-    check = True
-    while True:
-        spice = call(f"{base}/spiceproxy", "POST", spice_request_body(cluster))
-        if "error" in spice or not (spice.get("data") or {}).get("type"):
-            raise _LaunchStop(f"Couldn't open the console of {name}: {spice.get('error', 'no SPICE answer')}")
-        proxy = str(spice["data"].get("proxy", ""))
-        problem = console_proxy_problem(proxy) if check else None
-        if not problem:
-            break
-        choice = ConsoleUnreachableDialog(root, cluster, proxy, problem).result
-        if choice is None:
-            raise _LaunchStop(None)
-        if choice == "anyway":
-            check = False
-            continue
-        cluster["console_address"] = (CONSOLE_VIA_PROXMOX if console_mode(cluster) == CONSOLE_VIA_HOST
-                                      else CONSOLE_VIA_HOST)
-        # Saved into the file as it is now, so a manager window that saved since isn't undone
-        latest = load_config(CONFIG_FILE)
-        for saved in latest.get("clusters", []):
-            if saved.get("name") == cluster_name:
-                saved["console_address"] = cluster["console_address"]
-        save_config(latest)
+    spice = _launcher_spice(root, call, cluster, name, base)
     viewer = shutil.which("remote-viewer")
     if not viewer:
         raise _LaunchStop("remote-viewer isn't installed (package virt-viewer).")
