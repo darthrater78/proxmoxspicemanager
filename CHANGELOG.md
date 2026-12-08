@@ -10,6 +10,10 @@ to the other where the platforms allow it.
 
 ## [Unreleased]
 
+### Security
+
+- Windows: moved from .NET 8, which stopped getting security updates on 2026-11-10, to .NET 10 (supported until November 2028). The Windows exe still needs nothing installed: the runtime ships inside it.
+
 ## [3.0.0] - 2026-09-29
 
 ### Changed

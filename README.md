@@ -105,10 +105,10 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 ```bash
 pip install -r requirements-dev.txt
 bash scripts/check.sh    # version agreement, changelog entry, Python lint, shellcheck
-bash scripts/build.sh    # Windows exe into dist/ (needs the .NET 8 SDK; works on Linux too)
+bash scripts/build.sh    # Windows exe into dist/ (needs the .NET 10 SDK; works on Linux too)
 ```
 
-- `windows/`: the Windows app (C#, WPF, .NET 8)
+- `windows/`: the Windows app (C#, WPF, .NET 10)
 - `proxmox-spice-manager.py`: the Linux app, one standalone file (Python, tkinter)
 - `scripts/`: the checks and build, used by CI and locally
 - `tools/screenshots/`: renders both apps with mock data
