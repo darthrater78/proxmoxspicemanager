@@ -107,18 +107,46 @@ public static class Themes
     public static Color AccentColor(Theme theme, string accent) =>
         (Accents.TryGetValue(accent, out var pick) ? pick : Accents[DefaultAccent])(theme);
 
+    static double Luminance(Color c)
+    {
+        static double Lin(byte v)
+        {
+            var x = v / 255.0;
+            return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+    }
+
+    public static double Contrast(Color a, Color b)
+    {
+        double la = Luminance(a), lb = Luminance(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
     // Near-black or white, whichever contrasts more with the accent
     public static Color OnAccent(Color accent)
     {
-        static double Lin(byte c)
+        var dark = Color.FromRgb(0x1A, 0x1A, 0x1A);
+        return Contrast(accent, dark) >= Contrast(accent, Colors.White) ? dark : Colors.White;
+    }
+
+    public const double MinContrast = 4.5;
+
+    // A text colour under WCAG AA (4.5:1) on any of the backgrounds moves toward white
+    // (dark themes) or black (light themes) just far enough to pass; one that passes is
+    // returned as is. Same rule as legible() in the Linux app.
+    public static Color Legible(Color fg, params Color[] backgrounds)
+    {
+        byte target = Luminance(backgrounds[0]) < 0.18 ? (byte)255 : (byte)0;
+        var color = fg;
+        for (var step = 0; step <= 20; step++)
         {
-            var v = c / 255.0;
-            return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+            var t = step / 20.0;
+            byte Mix(byte v) => (byte)Math.Round(v + (target - v) * t, MidpointRounding.AwayFromZero);
+            color = Color.FromRgb(Mix(fg.R), Mix(fg.G), Mix(fg.B));
+            if (backgrounds.All(bg => Contrast(color, bg) >= MinContrast))
+                break;
         }
-        var l = 0.2126 * Lin(accent.R) + 0.7152 * Lin(accent.G) + 0.0722 * Lin(accent.B);
-        const double darkL = 0.0103; // relative luminance of #1A1A1A
-        return (l + 0.05) / (darkL + 0.05) >= 1.05 / (l + 0.05)
-            ? Color.FromRgb(0x1A, 0x1A, 0x1A)
-            : Colors.White;
+        return color;
     }
 }

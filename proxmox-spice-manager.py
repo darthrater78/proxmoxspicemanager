@@ -9,7 +9,7 @@ Dependencies: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
 Install on Fedora:  sudo dnf install python3-tkinter python3-keyring virt-viewer
 Install on Debian:  sudo apt install python3-tk python3-keyring virt-viewer
 
-VERSION 3.0.0
+VERSION 2026.12.08
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ from tkinter import ttk, messagebox, filedialog
 from tkinter import font as tkfont
 
 APP_ID = "proxmox-spice-manager"
-APP_VERSION = "3.0.0"
+APP_VERSION = "2026.12.08"
 REPO_URL = "https://github.com/darthrater78/proxmoxspicemanager"
 
 Json = Dict[str, Any]  # a Proxmox API answer, a cluster or the config
@@ -176,22 +176,68 @@ ACCENTS = {
 }
 
 
-def on_accent(hex_color: str) -> str:
-    """Near-black or white, whichever contrasts more with the accent."""
+def luminance(hex_color: str) -> float:
+    """WCAG relative luminance of #rrggbb."""
     def lin(c):
         v = c / 255
         return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
     r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
-    lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-    dark_lum = 0.0103  # relative luminance of #1a1a1a
-    return "#1a1a1a" if (lum + 0.05) / (dark_lum + 0.05) >= 1.05 / (lum + 0.05) else "#ffffff"
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast(a: str, b: str) -> float:
+    """WCAG contrast ratio of two #rrggbb colours."""
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def on_accent(hex_color: str) -> str:
+    """Near-black or white, whichever contrasts more with the accent."""
+    return "#1a1a1a" if contrast(hex_color, "#1a1a1a") >= contrast(hex_color, "#ffffff") else "#ffffff"
+
+
+# Theme slots used as text, and the surfaces that text sits on. A slot under WCAG AA
+# (4.5:1) on any of them is moved toward white (dark themes) or black (light themes)
+# just far enough to pass; slots that already pass are left as the theme defines them.
+# Same rule as Themes.Legible in the Windows app.
+TEXT_SLOTS = ("text", "subtext0", "subtext1", "overlay0", "overlay1", "green", "red", "yellow")
+TEXT_SURFACES = ("base", "mantle", "surface0")
+MIN_CONTRAST = 4.5
+FILL_SLOTS = ("blue", "sapphire", "green", "teal", "yellow", "peach", "red")
+
+
+def legible(fg: str, backgrounds: list[str]) -> str:
+    """fg, or the nearest step toward white/black that reaches MIN_CONTRAST on every background."""
+    target = 255 if luminance(backgrounds[0]) < 0.18 else 0
+    start = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
+    color = fg
+    for step in range(21):
+        t = step / 20
+        # int(x + 0.5): halves round up, as in the Windows app (round() would round to even)
+        color = "#%02x%02x%02x" % tuple(int(v + (target - v) * t + 0.5) for v in start)
+        if min(contrast(color, bg) for bg in backgrounds) >= MIN_CONTRAST:
+            break
+    return color
 
 
 def apply_theme(theme: str, accent: str) -> None:
     """Load a theme and accent into C, the palette every widget reads."""
-    C.update(THEMES.get(theme, THEMES[DEFAULT_THEME]))
-    C["accent"] = C[ACCENTS.get(accent, ACCENTS[DEFAULT_ACCENT])]
-    C["on_accent"] = on_accent(C["accent"])
+    palette = THEMES.get(theme, THEMES[DEFAULT_THEME])
+    C.update(palette)
+    surfaces = [palette[s] for s in TEXT_SURFACES]
+    for slot in TEXT_SLOTS:
+        # On surface1 too: node band names and counts, Cancel buttons
+        extra = [palette["surface1"]] if slot in ("text", "subtext1") else []
+        C[slot] = legible(palette[slot], surfaces + extra)
+    # The accent is a fill: it keeps the theme's own shade unless neither near-black nor
+    # white text reaches 4.5:1 on it (Nord's red), then moves away from its text just enough
+    fill = palette[ACCENTS.get(accent, ACCENTS[DEFAULT_ACCENT])]
+    C["on_accent"] = on_accent(fill)
+    C["accent"] = legible(fill, [C["on_accent"]])
+    # Text on a button filled with a theme colour: near-black or white, whichever reads
+    # on it, as on the accent (the theme's crust is light in light themes)
+    for slot in FILL_SLOTS:
+        C["on_" + slot] = on_accent(C[slot])  # the shade drawn, after the text adjustment above
 
 
 C = {}
@@ -424,7 +470,173 @@ def wait_for_task(host: str, auth: Json, upid: Any, timeout: float = 180) -> str
     return "still running after 3 minutes"
 
 
-def write_vv_file(spice_data: Json) -> str:
+# Which address remote-viewer is sent to, per cluster ("console_address"):
+#   "host"     the address in the cluster's Host URL, as the Proxmox web UI does (default)
+#   "proxmox"  whatever Proxmox chooses: the node's own name from its hostname setting,
+#              which a PC outside the cluster's network often can't resolve
+CONSOLE_VIA_HOST, CONSOLE_VIA_PROXMOX = "host", "proxmox"
+
+
+def console_mode(cluster: Json) -> str:
+    return CONSOLE_VIA_PROXMOX if cluster.get("console_address") == CONSOLE_VIA_PROXMOX \
+        else CONSOLE_VIA_HOST
+
+
+def spice_proxy_body(host: str) -> bytes:
+    """The spiceproxy POST body: point remote-viewer at the address this app already
+    reaches Proxmox on, as the Proxmox web UI does. Left to itself, Proxmox names the
+    VM's node, which a client outside the cluster often cannot resolve or reach."""
+    name = urllib.parse.urlparse(host).hostname or ""
+    return urllib.parse.urlencode({"proxy": name}).encode() if name else b""
+
+
+def spice_request_body(cluster: Json) -> bytes:
+    return spice_proxy_body(cluster["host"]) if console_mode(cluster) == CONSOLE_VIA_HOST else b""
+
+
+def proxy_address(proxy: str) -> tuple[str, int]:
+    """(host, port) of the proxy URL in Proxmox's spiceproxy answer, e.g. http://pve:3128."""
+    parsed = urllib.parse.urlparse(proxy if "://" in proxy else f"http://{proxy}")
+    try:
+        port = parsed.port or 3128
+    except ValueError:
+        port = 3128
+    return parsed.hostname or "", port
+
+
+def console_proxy_problem(proxy: str, timeout: float = 3) -> str | None:
+    """Why remote-viewer won't reach Proxmox's SPICE proxy from this PC, or None if it can.
+    Looks the name up and opens (then closes) a TCP connection; nothing is sent."""
+    host, port = proxy_address(proxy)
+    if not host:
+        return "Proxmox didn't say which address to use."
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        return "This PC can't find that name in DNS."
+    problem = None
+    for family, kind, proto, _, addr in infos[:2]:  # at most two tries, so at most 2x timeout
+        try:
+            with socket.socket(family, kind, proto) as sock:
+                sock.settimeout(timeout)
+                sock.connect(addr)
+            return None
+        except socket.timeout:
+            problem = f"Nothing answered on port {port}: a firewall may be blocking it."
+        except ConnectionRefusedError:
+            problem = f"The connection to port {port} was refused."
+        except OSError as e:
+            problem = f"Can't connect: {e.strerror or e}."
+    return problem
+
+
+# ─── Console display: monitor, full screen, display memory ──────────────────
+# remote-viewer picks the full-screen monitor from its own settings file, never from the .vv:
+# "monitor-mapping=1:N;" (guest display 1 on client monitor N, 1-based) in the group named
+# after the VM's UUID, else in [fallback]. It reads the file when it starts and writes its
+# copy back when it quits, saving the monitor a full-screen console closed on under the VM's
+# UUID; so the choice is written just before each console opens, never only once.
+# Same rules as Services/ConsoleDisplay.cs in the Windows app.
+
+def virt_viewer_settings_path() -> Path:
+    """GLib's g_get_user_config_dir()/virt-viewer/settings."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "virt-viewer" / "settings"
+
+
+def list_monitors() -> list[Json]:
+    """This PC's monitors in the order GTK, and so remote-viewer, numbers them (RandR's order,
+    as `xrandr --listmonitors` prints it): [{"width", "height", "primary"}]; [] if unknown."""
+    xrandr = shutil.which("xrandr")
+    if not xrandr:
+        return []
+    try:
+        out = subprocess.run([xrandr, "--listmonitors"], capture_output=True, text=True,
+                             timeout=3, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    monitors = []
+    for line in out.splitlines():
+        m = re.match(r"\s*\d+:\s+(\S+)\s+(\d+)/\d+x(\d+)/\d+", line)
+        if m:
+            monitors.append({"width": int(m.group(2)), "height": int(m.group(3)),
+                             "primary": "*" in m.group(1)})
+    return monitors
+
+
+def monitor_label(number: int, monitors: list[Json]) -> str:
+    if 1 <= number <= len(monitors):
+        mon = monitors[number - 1]
+        main = " · main" if mon["primary"] else ""
+        return f"Monitor {number} · {mon['width']}×{mon['height']}{main}"
+    return f"Monitor {number}"
+
+
+DISPLAY_MEMORY_STEPS = (16, 32, 64, 128, 256, 512)
+
+
+def display_memory_mb(width: int, height: int, displays: int = 1) -> int:
+    """Proxmox Display → Memory (MiB) for a SPICE (qxl) guest to reach width×height: about
+    2.7x one 32-bit frame per guest display, rounded up to the next step Proxmox offers.
+    A starting point from screen size (64 MiB carries 3072×1920, a 24 MB frame)."""
+    need = width * height * 4 / 1024 / 1024 * 2.7 * displays
+    return next((step for step in DISPLAY_MEMORY_STEPS if step >= need), DISPLAY_MEMORY_STEPS[-1])
+
+
+COMMON_RESOLUTIONS = ((1920, 1080, "Full HD"), (2560, 1080, "ultra-wide"), (2560, 1440, "QHD"),
+                      (3440, 1440, "ultra-wide"), (3840, 1600, "ultra-wide"), (3840, 2160, "4K"),
+                      (5120, 1440, "super ultra-wide"), (5120, 2160, "5K ultra-wide"))
+
+
+def set_keyfile_value(path: Path, group: str, key: str, value: str) -> None:
+    """Set key=value in [group] of a GLib key file, keeping every other line as it is."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    start = next((i for i, line in enumerate(lines) if line.strip() == f"[{group}]"), None)
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines += [f"[{group}]", f"{key}={value}"]
+    else:
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")),
+                   len(lines))
+        found = next((i for i in range(start + 1, end)
+                      if lines[i].split("=", 1)[0].strip() == key), None)
+        if found is not None:
+            lines[found] = f"{key}={value}"
+        else:
+            last = max((i for i in range(start, end) if lines[i].strip()), default=start)
+            lines.insert(last + 1, f"{key}={value}")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # A fresh, unpredictable name beside it, then an atomic swap
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".settings-", delete=False,
+                                     encoding="utf-8") as tmp:
+        tmp.write("\n".join(lines) + "\n")
+    os.replace(tmp.name, path)
+
+
+def vm_uuid(config_data: Json) -> str | None:
+    """The VM's SMBIOS UUID (what remote-viewer names its settings group after), from
+    Proxmox's VM config "smbios1: uuid=...,", lower-case; None if it has none."""
+    m = re.search(r"(?:^|,)uuid=([0-9a-fA-F-]{36})(?:,|$)", str(config_data.get("smbios1", "")))
+    return m.group(1).lower() if m else None
+
+
+def apply_console_monitor(app_monitor: int, vm_monitor: int, uuid: str | None,
+                          path: Path | None = None) -> None:
+    """Write the full-screen monitor into remote-viewer's settings just before it starts:
+    the app default under [fallback], this VM's choice under its UUID. 0 (Automatic) leaves
+    that entry as remote-viewer last saved it."""
+    path = path or virt_viewer_settings_path()
+    if app_monitor > 0:
+        set_keyfile_value(path, "fallback", "monitor-mapping", f"1:{app_monitor};")
+    if vm_monitor > 0 and uuid:
+        set_keyfile_value(path, uuid, "monitor-mapping", f"1:{vm_monitor};")
+
+
+def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
     """A remote-viewer connection file from Proxmox's spiceproxy answer; returns its path.
     Created private (0600); remote-viewer deletes it once read (delete-this-file)."""
     with tempfile.NamedTemporaryFile(
@@ -441,6 +653,8 @@ def write_vv_file(spice_data: Json) -> str:
                 "secure-attention=ctrl+alt+end\n"
                 "delete-this-file=1\n"
             )
+            if fullscreen:
+                f.write("fullscreen=1\n")
         except OSError:
             os.unlink(f.name)
             raise
@@ -492,7 +706,7 @@ class ClusterDialog(tk.Toplevel):
         self._get_secret_fn = get_secret_fn
 
         self.title("Edit Cluster" if cluster else "Add Cluster")
-        self.geometry("500x510")
+        self.geometry("500x590")
         self.resizable(True, True)
         self.transient(parent)
         self.grab_set()
@@ -576,6 +790,26 @@ class ClusterDialog(tk.Toplevel):
         )
         self.token_secret_entry.pack(fill="x", pady=(0, 8), ipady=6)
 
+        tk.Label(main, text="CONSOLE CONNECTS THROUGH", **lbl).grid(
+            row=8, column=0, sticky="w", pady=(4, 4)
+        )
+        self.console_var = tk.StringVar(value=console_mode(cluster or {}))
+        console_frame = tk.Frame(main, bg=C["base"])
+        console_frame.grid(row=9, column=0, sticky="w")
+        console_radio = dict(radio_cfg, command=None)
+        tk.Radiobutton(
+            console_frame, text="The host address above", variable=self.console_var,
+            value=CONSOLE_VIA_HOST, **console_radio,
+        ).pack(side="left", padx=(0, 20))
+        tk.Radiobutton(
+            console_frame, text="Proxmox's node name", variable=self.console_var,
+            value=CONSOLE_VIA_PROXMOX, **console_radio,
+        ).pack(side="left")
+        tk.Label(
+            main, text="The node name only works if this PC can find it in DNS.",
+            bg=C["base"], fg=C["subtext0"], font=(FONT, 9), anchor="w",
+        ).grid(row=10, column=0, sticky="w", pady=(2, 0))
+
         self.pass_frame = tk.Frame(main, bg=C["base"])
         self.pass_frame.columnconfigure(0, weight=1)
         tk.Label(self.pass_frame, text="USERNAME", **lbl).pack(
@@ -586,7 +820,7 @@ class ClusterDialog(tk.Toplevel):
         self.user_entry.insert(0, "root@pam")
 
         btn_frame = tk.Frame(main, bg=C["base"])
-        btn_frame.grid(row=8, column=0, sticky="e", pady=(20, 0))
+        btn_frame.grid(row=11, column=0, sticky="e", pady=(20, 0))
 
         HoverButton(
             btn_frame, text="Cancel", command=self.destroy,
@@ -595,8 +829,8 @@ class ClusterDialog(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Save  ", command=self._save,
-            bg=C["blue"], fg=C["crust"], relief="flat", padx=18, pady=6,
-            hover_bg=C["sapphire"], hover_fg=C["crust"],
+            bg=C["blue"], fg=C["on_blue"], relief="flat", padx=18, pady=6,
+            hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
             font=(FONT, 10, "bold"),
         ).pack(side="right")
 
@@ -668,10 +902,151 @@ class ClusterDialog(tk.Toplevel):
             "name": name, "host": host, "auth_method": auth_method,
             "token_id": self.token_id_entry.get().strip(),
             "username": self.user_entry.get().strip(),
+            "console_address": self.console_var.get(),
         }
         # A pin belongs to the host it was confirmed for
         if self._pin and (self.original_name is None or host == self._original_host):
             self.result["tls_fingerprint"] = self._pin
+        self.destroy()
+
+
+class ConsoleUnreachableDialog(tk.Toplevel):
+    """Shown instead of remote-viewer's "Unable to connect to the graphic server" when the
+    console address Proxmox gave can't be reached. result: "switch", "anyway" or None."""
+
+    def __init__(self, parent, cluster, proxy, problem):
+        super().__init__(parent)
+        self.result = None
+        host, port = proxy_address(proxy)
+        via_host = console_mode(cluster) == CONSOLE_VIA_HOST
+        server = urllib.parse.urlparse(cluster["host"]).hostname or cluster["host"]
+
+        self.title("Console address unreachable")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.configure(bg=C["base"])
+        tk.Frame(self, bg=C["mauve"], height=3).pack(fill="x")
+        main = tk.Frame(self, bg=C["base"], padx=24, pady=20)
+        main.pack(fill="both", expand=True)
+
+        def text(value, gap=(0, 0), **kw):
+            opts = {"bg": C["base"], "fg": C["text"], "font": (FONT, 10), "anchor": "w",
+                    "justify": "left", "wraplength": 440}
+            opts.update(kw)
+            tk.Label(main, text=value, **opts).pack(fill="x", pady=gap)
+
+        text("Proxmox told the viewer to connect through")
+        text(f"{host}:{port}", font=(MONO, 11, "bold"), gap=6)
+        text(problem, fg=C["subtext0"])
+        if via_host:
+            advice = (f"This is the server address from {cluster['name']}'s settings. Check that "
+                      f"port {port} is open between this PC and the server: Proxmox's SPICE proxy "
+                      "listens there. Or try Proxmox's own node name instead.")
+            switch = "Use Proxmox's node name"
+        else:
+            advice = (f"This is the node's own name, from its hostname setting in Proxmox. Make sure "
+                      f"{host} has an entry in your DNS server, or in this PC's hosts file, pointing "
+                      f"at the Proxmox server. Or connect through the address this app uses, "
+                      f"{server}, instead.")
+            switch = "Use server address"
+        text(advice, gap=(12, 0))
+
+        buttons = tk.Frame(main, bg=C["base"])
+        buttons.pack(fill="x", pady=(20, 0))
+        plain = {"relief": "flat", "padx": 14, "pady": 6, "font": (FONT, 10)}
+        HoverButton(buttons, text="Cancel", command=self.destroy, bg=C["surface1"], fg=C["text"],
+                    hover_bg=C["surface2"], **plain).pack(side="right", padx=(8, 0))
+        HoverButton(buttons, text="Try anyway", command=lambda: self._done("anyway"),
+                    bg=C["surface1"], fg=C["text"], hover_bg=C["surface2"],
+                    **plain).pack(side="right", padx=(8, 0))
+        HoverButton(buttons, text=switch, command=lambda: self._done("switch"),
+                    bg=C["blue"], fg=C["on_blue"], hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
+                    relief="flat", padx=14, pady=6,
+                    font=(FONT, 10, "bold")).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+        self.wait_window()
+
+    def _done(self, choice):
+        self.result = choice
+        self.destroy()
+
+
+class ConsoleDisplayDialog(tk.Toplevel):
+    """Settings → Console display: the full-screen monitor, opening full screen, and how much
+    display memory a VM needs for these monitors. result: the config keys to save, or None.
+    Same content as Dialogs/ConsoleDisplayDialog in the Windows app."""
+
+    def __init__(self, parent, config, monitors):
+        super().__init__(parent)
+        self.result = None
+        self.title("Console display")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.configure(bg=C["base"])
+        tk.Frame(self, bg=C["mauve"], height=3).pack(fill="x")
+        main = tk.Frame(self, bg=C["base"], padx=24, pady=20)
+        main.pack(fill="both", expand=True)
+        lbl = {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w"}
+        note = {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w",
+                "justify": "left", "wraplength": 470}
+        radio = {"bg": C["base"], "fg": C["text"], "selectcolor": C["surface0"],
+                 "activebackground": C["base"], "activeforeground": C["text"],
+                 "font": (FONT, 10), "anchor": "w"}
+
+        tk.Label(main, text="FULL-SCREEN MONITOR", **lbl).pack(fill="x", pady=(0, 4))
+        self.monitor_var = tk.IntVar(value=int(config.get("console_monitor") or 0))
+        tk.Radiobutton(main, text="Automatic (the viewer decides)", variable=self.monitor_var,
+                       value=0, **radio).pack(fill="x")
+        for n in range(1, (len(monitors) or 4) + 1):
+            tk.Radiobutton(main, text=monitor_label(n, monitors), variable=self.monitor_var,
+                           value=n, **radio).pack(fill="x")
+        tk.Label(main, text="Numbered the way the viewer counts them. If a console opens on the "
+                            "wrong screen, choose another number. A VM can have its own choice "
+                            "under Monitor in its details.", **note).pack(fill="x", pady=(4, 12))
+
+        self.fullscreen_var = tk.BooleanVar(value=bool(config.get("console_fullscreen")))
+        tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
+                       **radio).pack(fill="x")
+        tk.Label(main, text="The monitor choice applies in full screen. Shift+F11 switches "
+                            "in and out.", **note).pack(fill="x", pady=(2, 16))
+
+        tk.Label(main, text="DISPLAY MEMORY GUIDE", **lbl).pack(fill="x", pady=(0, 4))
+        tk.Label(main, text="If a console doesn't fill the screen or won't resize, the VM may "
+                            "have too little display memory for this resolution. Set it in "
+                            "Proxmox: VM → Hardware → Display → Memory, then shut the VM down "
+                            "and start it again.", **dict(note, fg=C["text"])).pack(fill="x")
+        table = tk.Frame(main, bg=C["base"])
+        table.pack(fill="x", pady=(8, 0))
+        rows = [(monitor_label(i + 1, monitors), m["width"], m["height"], True)
+                for i, m in enumerate(monitors)]
+        rows += [(f"{w}×{h} {name}", w, h, False) for w, h, name in COMMON_RESOLUTIONS]
+        for r, (name, w, h, mine) in enumerate(rows):
+            font = (FONT, 10, "bold") if mine else (FONT, 10)
+            tk.Label(table, text=name, bg=C["base"], fg=C["text"], font=font,
+                     anchor="w").grid(row=r, column=0, sticky="w")
+            tk.Label(table, text=f"{display_memory_mb(w, h)} MB", bg=C["base"], fg=C["text"],
+                     font=(MONO, 10, "bold") if mine else (MONO, 10),
+                     anchor="e").grid(row=r, column=1, sticky="e", padx=(24, 0))
+        tk.Label(main, text="Proxmox's default is 16 MB. Each extra guest monitor (SPICE dual, "
+                            "3 or 4 monitors) needs the same again. The memory comes from the "
+                            "Proxmox host, not from the VM.", **note).pack(fill="x", pady=(8, 0))
+
+        buttons = tk.Frame(main, bg=C["base"])
+        buttons.pack(fill="x", pady=(20, 0))
+        HoverButton(buttons, text="Cancel", command=self.destroy, bg=C["surface1"], fg=C["text"],
+                    hover_bg=C["surface2"], relief="flat", padx=18, pady=6,
+                    font=(FONT, 10)).pack(side="right", padx=(8, 0))
+        HoverButton(buttons, text="  Save  ", command=self._save, bg=C["blue"], fg=C["on_blue"],
+                    hover_bg=C["sapphire"], hover_fg=C["on_sapphire"], relief="flat", padx=18,
+                    pady=6, font=(FONT, 10, "bold")).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+        self.wait_window()
+
+    def _save(self):
+        self.result = {"console_monitor": self.monitor_var.get(),
+                       "console_fullscreen": self.fullscreen_var.get()}
         self.destroy()
 
 
@@ -720,8 +1095,8 @@ class PasswordPrompt(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Connect  ", command=self._submit,
-            bg=C["blue"], fg=C["crust"], relief="flat", padx=16, pady=5,
-            hover_bg=C["sapphire"], hover_fg=C["crust"],
+            bg=C["blue"], fg=C["on_blue"], relief="flat", padx=16, pady=5,
+            hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
             font=(FONT, 10, "bold"),
         ).pack(side="right")
 
@@ -824,8 +1199,8 @@ class SnapshotDialog(tk.Toplevel):
         ).pack(side="right")
         HoverButton(
             btn_frame, text="  Rollback  ", command=self._rollback_snapshot,
-            bg=C["peach"], fg=C["crust"], relief="flat", padx=16, pady=6,
-            hover_bg=C["yellow"], hover_fg=C["crust"],
+            bg=C["peach"], fg=C["on_peach"], relief="flat", padx=16, pady=6,
+            hover_bg=C["yellow"], hover_fg=C["on_yellow"],
             font=(FONT, 10, "bold"),
         ).pack(side="right", padx=(0, 8))
         HoverButton(
@@ -1009,8 +1384,8 @@ class SnapshotDialog(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Create  ", command=on_create,
-            bg=C["green"], fg=C["crust"], relief="flat", padx=16, pady=5,
-            hover_bg=C["teal"], hover_fg=C["crust"],
+            bg=C["green"], fg=C["on_green"], relief="flat", padx=16, pady=5,
+            hover_bg=C["teal"], hover_fg=C["on_teal"],
             font=(FONT, 10, "bold"),
         ).pack(side="right")
 
@@ -2056,7 +2431,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
     # ── Sidebar ──────────────────────────────────────────────────────────────
     def _build_sidebar(self, sidebar):
         brand = tk.Frame(sidebar, bg=C["crust"])
-        brand.pack(fill="x", padx=20, pady=(18, 22))
+        brand.pack(fill="x", padx=(20, 8), pady=(18, 22))  # room for a v2026.12.08-2
         logo = tk.Canvas(brand, width=28, height=28, bg=C["crust"], highlightthickness=0)
         round_rect(logo, 0, 0, 28, 28, 7, fill=C["accent"], outline="")
         logo.create_rectangle(8, 8, 20, 16, outline=C["on_accent"], width=1.6)
@@ -2068,7 +2443,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         tk.Label(names, text="SPICE Manager", bg=C["crust"], fg=C["text"],
                  font=(FONT, 11, "bold")).pack(anchor="w")
         version = self._get_app_version()
-        tk.Label(names, text=f"for Proxmox VE · v{version}",
+        tk.Label(names, text=f"Proxmox VE · v{version}",
                  bg=C["crust"], fg=C["subtext0"], font=(FONT, 8)).pack(anchor="w")
         links = tk.Frame(names, bg=C["crust"])
         links.pack(anchor="w", pady=(2, 0))
@@ -2547,6 +2922,21 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self.notes_entry.bind("<Return>", self._on_notes_return)
         self.notes_entry.bind("<Escape>", self._on_notes_escape)
         self.notes_entry.bind("<FocusOut>", lambda e: self._commit_note())
+        # Full-screen monitor for this VM: the app's choice unless set here
+        tk.Label(details, text="Monitor", bg=bg, fg=C["subtext0"], font=(FONT, 10),
+                 anchor="w").grid(row=6, column=0, sticky="w", pady=(8, 0))
+        monitor = tk.Frame(details, bg=C["base"], highlightthickness=1,
+                           highlightbackground=C["surface1"], cursor="hand2")
+        monitor.grid(row=6, column=1, sticky="ew", padx=(12, 0), pady=(8, 0))
+        self._monitor_value = tk.Label(monitor, bg=C["base"], fg=C["text"], font=(FONT, 10),
+                                       anchor="w", padx=6, pady=4, cursor="hand2")
+        self._monitor_value.pack(side="left", fill="x", expand=True)
+        arrow = tk.Label(monitor, text="▾", bg=C["base"], fg=C["subtext1"], font=(FONT, 10),
+                         padx=6, cursor="hand2")
+        arrow.pack(side="right")
+        for widget in (monitor, self._monitor_value, arrow):
+            widget.bind("<Button-1>", lambda e: self._open_monitor_menu())
+        self._monitor_box = monitor
 
         tk.Label(body, text="Actions", bg=bg, fg=C["subtext0"], font=(FONT, 9),
                  anchor="w").pack(fill="x", pady=(20, 6))
@@ -2614,6 +3004,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             self._details.pack(fill="x", pady=(16, 0), after=self._console_btn)
             self.notes_var.set(single["note"])
             self._notes_vm = single
+            self._monitor_value.config(text=self._monitor_text(single["vmid"]))
         else:
             self._insp_caption.config(text="Selection")
             self._insp_name.config(text=f"{len(vms)} VMs")
@@ -2623,6 +3014,52 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                                        else f"Open {running} consoles")
             self._details.pack_forget()
             self._notes_vm = None
+
+    # ── Console display ──────────────────────────────────────────────────────
+    def _monitors(self, refresh=False):
+        if refresh or not hasattr(self, "_monitor_list"):
+            self._monitor_list = list_monitors()
+        return self._monitor_list
+
+    def _monitor_name(self, number):
+        return "Automatic" if number == 0 else monitor_label(number, self._monitors())
+
+    def _monitor_text(self, vmid):
+        own = self._vm_monitor(vmid)
+        if own is None:
+            app = int(self.config_data.get("console_monitor") or 0)
+            return f"App default ({self._monitor_name(app)})" if app else "App default"
+        return self._monitor_name(own)
+
+    def _open_monitor_menu(self):
+        vm = self._notes_vm
+        if vm is None:
+            return
+        count = max(len(self._monitors(refresh=True)), 4 if not self._monitor_list else 0)
+        app = int(self.config_data.get("console_monitor") or 0)
+        entries = [(f"App default ({self._monitor_name(app)})" if app else "App default",
+                    lambda: self._set_vm_monitor(vm, None)),
+                   ("Automatic", lambda: self._set_vm_monitor(vm, 0)), None]
+        entries += [(monitor_label(n, self._monitor_list), lambda n=n: self._set_vm_monitor(vm, n))
+                    for n in range(1, count + 1)]
+        self._show_menu(self._monitor_box, entries, above=False)
+
+    def _set_vm_monitor(self, vm, number):
+        monitors = self.config_data.setdefault("vm_monitors", {})
+        key = self._vm_note_key(vm["vmid"])
+        if number is None:
+            monitors.pop(key, None)
+        else:
+            monitors[key] = number
+        self._save_config()
+        self._update_inspector()
+
+    def _open_console_display(self):
+        dlg = ConsoleDisplayDialog(self, self.config_data, self._monitors(refresh=True))
+        if dlg.result:
+            self.config_data.update(dlg.result)
+            self._save_config()
+            self._update_inspector()
 
     # ── Notes ────────────────────────────────────────────────────────────────
     def _commit_note(self):
@@ -2744,6 +3181,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         entries = [
             (f"Edit {name}…", self._edit_cluster, result is not None),
             (f"Remove {name}…", self._remove_cluster, result is not None),
+            None,
+            ("Console display…", self._open_console_display),
             None,
             ("Import clusters…", self._import_config),
             ("Export clusters…", self._export_config),
@@ -3388,8 +3827,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
         HoverButton(
             btn_frame, text=" Add ", command=add_option,
-            bg=C["green"], fg=C["crust"], relief="flat", padx=8, pady=4,
-            hover_bg=C["teal"], hover_fg=C["crust"], font=(FONT, 10),
+            bg=C["green"], fg=C["on_green"], relief="flat", padx=8, pady=4,
+            hover_bg=C["teal"], hover_fg=C["on_teal"], font=(FONT, 10),
         ).pack(side="left", padx=(4, 0))
 
         add_entry.bind("<Return>", lambda e: add_option())
@@ -3399,8 +3838,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
         HoverButton(
             bottom_frame, text=" Delete Selected ", command=delete_selected,
-            bg=C["red"], fg=C["crust"], relief="flat", padx=8, pady=4,
-            hover_bg=C["red"], hover_fg=C["crust"], font=(FONT, 10),
+            bg=C["red"], fg=C["on_red"], relief="flat", padx=8, pady=4,
+            hover_bg=C["red"], hover_fg=C["on_red"], font=(FONT, 10),
         ).pack(side="left")
 
         HoverButton(
@@ -3430,9 +3869,12 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for vm in running:
             self._launch_one(cluster, auth, vm)
 
-    def _launch_one(self, cluster, auth, vm):
+    def _launch_one(self, cluster, auth, vm, check=True):
+        """Open one VM's console. check: test the console address first, and explain
+        (with a way out) when this PC can't reach it, instead of remote-viewer's
+        bare "Unable to connect to the graphic server"."""
         DebugLogger.log(f"[SPICE] Launching VM {vm['vmid']} ({vm['name']}) "
-                        f"on {cluster.get('name', '?')}")
+                        f"on {cluster.get('name', '?')}, console via {console_mode(cluster)}")
         self.status_label.config(text=f"Connecting to {vm['name']}...", fg=C["yellow"])
         self.update_idletasks()
 
@@ -3440,7 +3882,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             data = api_request(
                 cluster["host"],
                 f"/api2/json/nodes/{vm['node']}/qemu/{vm['vmid']}/spiceproxy",
-                method="POST", auth=auth,
+                method="POST", auth=auth, data=spice_request_body(cluster),
             )
             spice_data = data.get("data")
 
@@ -3452,40 +3894,92 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                 ))
                 return
 
-            viewer = self._platform_find_viewer()
-            if not viewer:
-                self._post(lambda: (
-                    self.status_label.config(text="remote-viewer not found", fg=C["red"]),
-                    messagebox.showerror(
-                        "Missing", "remote-viewer not found.\nCheck prerequisites.",
-                        parent=self,
-                    ),
-                ))
+            proxy = str(spice_data.get("proxy", ""))
+            problem = console_proxy_problem(proxy) if check else None
+            DebugLogger.log(f"[SPICE] Console address {proxy or '(none)'}: {problem or 'reachable'}"
+                            if check else f"[SPICE] Console address {proxy or '(none)'}: not checked")
+            if problem:
+                self._post(lambda: self._console_unreachable(cluster, auth, vm, proxy, problem))
                 return
 
-            vv_path = None
-            try:
-                vv_path = write_vv_file(spice_data)
-                self._platform_set_vv_permissions(vv_path)
-                self._platform_launch_viewer(viewer, vv_path)
-
-                self._post(lambda: self.status_label.config(
-                    text=f"Connected to {vm['name']} ({vm['vmid']})", fg=C["green"]
-                ))
-            except (OSError, ValueError, subprocess.SubprocessError) as e:
-                if vv_path:
-                    try:
-                        os.unlink(vv_path)
-                    except OSError:
-                        pass
-                # Bind now: Python unbinds `e` when the except block ends,
-                # before the deferred callback runs.
-                err = str(e)
-                self._post(lambda: messagebox.showerror(
-                    "Launch Error", err, parent=self
-                ))
+            self._open_viewer(cluster, auth, vm, spice_data)
 
         threading.Thread(target=connect, daemon=True).start()
+
+    def _open_viewer(self, cluster, auth, vm, spice_data):
+        """Worker thread: write the .vv for this answer and start remote-viewer."""
+        viewer = self._platform_find_viewer()
+        if not viewer:
+            self._post(lambda: (
+                self.status_label.config(text="remote-viewer not found", fg=C["red"]),
+                messagebox.showerror(
+                    "Missing", "remote-viewer not found.\nCheck prerequisites.",
+                    parent=self,
+                ),
+            ))
+            return
+
+        self._prepare_console_display(cluster, auth, vm)
+        vv_path = None
+        try:
+            vv_path = write_vv_file(spice_data, bool(self.config_data.get("console_fullscreen")))
+            self._platform_set_vv_permissions(vv_path)
+            self._platform_launch_viewer(viewer, vv_path)
+
+            self._post(lambda: self.status_label.config(
+                text=f"Connected to {vm['name']} ({vm['vmid']})", fg=C["green"]
+            ))
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            if vv_path:
+                try:
+                    os.unlink(vv_path)
+                except OSError:
+                    pass
+            # Bind now: Python unbinds `e` when the except block ends,
+            # before the deferred callback runs.
+            err = str(e)
+            self._post(lambda: messagebox.showerror(
+                "Launch Error", err, parent=self
+            ))
+
+    def _vm_monitor(self, vmid) -> int | None:
+        """This VM's own full-screen monitor (0 = Automatic), or None to use the app's."""
+        value = self.config_data.get("vm_monitors", {}).get(self._vm_note_key(vmid))
+        return value if isinstance(value, int) and value >= 0 else None
+
+    def _prepare_console_display(self, cluster, auth, vm):
+        """Worker thread, just before the viewer starts: put the monitor choice where
+        remote-viewer reads it (see apply_console_monitor)."""
+        app_monitor = int(self.config_data.get("console_monitor") or 0)
+        own = self._vm_monitor(vm["vmid"])
+        monitor = app_monitor if own is None else own
+        uuid = None
+        if monitor > 0:
+            conf = api_request(cluster["host"], f"/api2/json/nodes/{vm['node']}/qemu/{vm['vmid']}/config",
+                               auth=auth)
+            uuid = vm_uuid(conf.get("data") or {})
+        try:
+            apply_console_monitor(app_monitor, monitor, uuid)
+            DebugLogger.log(f"[SPICE] Monitor: app {app_monitor or 'automatic'}, this VM "
+                            f"{monitor or 'automatic'}, uuid {uuid or 'unknown'}")
+        except OSError as e:
+            DebugLogger.log(f"[SPICE] Couldn't write remote-viewer's settings: {e}")
+
+    def _console_unreachable(self, cluster, auth, vm, proxy, problem):
+        self.status_label.config(text=f"Can't reach the console address for {vm['name']}",
+                                 fg=C["red"])
+        choice = ConsoleUnreachableDialog(self, cluster, proxy, problem).result
+        if choice == "switch":
+            cluster["console_address"] = (CONSOLE_VIA_PROXMOX if console_mode(cluster) == CONSOLE_VIA_HOST
+                                          else CONSOLE_VIA_HOST)
+            self._save_config()
+            DebugLogger.log(f"[SPICE] {cluster.get('name', '?')}: console via "
+                            f"{cluster['console_address']} (chosen after a failed check)")
+            self._launch_one(cluster, auth, vm)
+        elif choice == "anyway":
+            self._launch_one(cluster, auth, vm, check=False)
+        else:
+            self.status_label.config(text="Console not opened", fg=C["subtext0"])
 
     # ── Power Actions ────────────────────────────────────────────────────────
     def _vm_power_action(self, action, action_label):
@@ -3885,8 +4379,8 @@ class IconPickerDialog(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Install  ", command=self._confirm,
-            bg=C["green"], fg=C["crust"], relief="flat", padx=18, pady=6,
-            hover_bg=C["teal"], hover_fg=C["crust"],
+            bg=C["green"], fg=C["on_green"], relief="flat", padx=18, pady=6,
+            hover_bg=C["teal"], hover_fg=C["on_teal"],
             font=("sans-serif", 10, "bold"),
         ).pack(side="right")
 
@@ -4017,8 +4511,8 @@ class PrereqDialog(tk.Toplevel):
                 HoverButton(
                     install_frame, text=f"  ⬇  Install {pkg}  ",
                     command=lambda p=[pkg]: self._install_pkg(p),
-                    bg=C["peach"], fg=C["crust"], relief="flat", padx=10, pady=3,
-                    hover_bg=C["yellow"], hover_fg=C["crust"],
+                    bg=C["peach"], fg=C["on_peach"], relief="flat", padx=10, pady=3,
+                    hover_bg=C["yellow"], hover_fg=C["on_yellow"],
                     font=("sans-serif", 9, "bold"),
                 ).pack(side="left")
 
@@ -4035,8 +4529,8 @@ class PrereqDialog(tk.Toplevel):
                 main,
                 text=f"  ⬇  Install All Missing ({len(missing_pkgs)})  ",
                 command=lambda p=list(missing_pkgs): self._install_pkg(p),
-                bg=C["peach"], fg=C["crust"], relief="flat", padx=14, pady=8,
-                hover_bg=C["yellow"], hover_fg=C["crust"],
+                bg=C["peach"], fg=C["on_peach"], relief="flat", padx=14, pady=8,
+                hover_bg=C["yellow"], hover_fg=C["on_yellow"],
                 font=("sans-serif", 10, "bold"),
             ).pack(fill="x", pady=(0, 4))
 
@@ -4051,8 +4545,8 @@ class PrereqDialog(tk.Toplevel):
         HoverButton(
             prereq_btn_frame, text="  Re-check  ",
             command=self._recheck,
-            bg=C["blue"], fg=C["crust"], relief="flat", padx=18, pady=6,
-            hover_bg=C["sapphire"], hover_fg=C["crust"],
+            bg=C["blue"], fg=C["on_blue"], relief="flat", padx=18, pady=6,
+            hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
             font=("sans-serif", 10, "bold"),
         ).pack(side="right")
 
@@ -4384,6 +4878,34 @@ def _launcher_start(root: tk.Tk, call: Callable[..., Json], name: str, base: str
     raise _LaunchStop(f"{name} didn't start within a minute.")
 
 
+def _launcher_spice(root: tk.Tk, call: Callable[..., Json], cluster: Json, name: str, base: str) -> Json:
+    """Ask Proxmox for the console, checking its address like the manager does; the answer."""
+    cluster_name = cluster["name"]
+    check = True
+    while True:
+        spice = call(f"{base}/spiceproxy", "POST", spice_request_body(cluster))
+        if "error" in spice or not (spice.get("data") or {}).get("type"):
+            raise _LaunchStop(f"Couldn't open the console of {name}: {spice.get('error', 'no SPICE answer')}")
+        proxy = str(spice["data"].get("proxy", ""))
+        problem = console_proxy_problem(proxy) if check else None
+        if not problem:
+            return spice
+        choice = ConsoleUnreachableDialog(root, cluster, proxy, problem).result
+        if choice is None:
+            raise _LaunchStop(None)
+        if choice == "anyway":
+            check = False
+            continue
+        cluster["console_address"] = (CONSOLE_VIA_PROXMOX if console_mode(cluster) == CONSOLE_VIA_HOST
+                                      else CONSOLE_VIA_HOST)
+        # Saved into the file as it is now, so a manager window that saved since isn't undone
+        latest = load_config(CONFIG_FILE)
+        for saved in latest.get("clusters", []):
+            if saved.get("name") == cluster_name:
+                saved["console_address"] = cluster["console_address"]
+        save_config(latest)
+
+
 def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> None:
     cluster = next((c for c in config.get("clusters", []) if c.get("name") == cluster_name), None)
     if cluster is None:
@@ -4391,8 +4913,8 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
                           "renamed or removed in the manager; export the launcher again.")
     auth = _launcher_auth(root, cluster)
 
-    def call(endpoint, method="GET"):
-        return api_request(cluster["host"], endpoint, method=method, auth=auth)
+    def call(endpoint, method="GET", data=None):
+        return api_request(cluster["host"], endpoint, method=method, auth=auth, data=data)
 
     data = call("/api2/json/cluster/resources?type=vm")
     if "tls_untrusted" in data:
@@ -4405,14 +4927,22 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
     name, base = vm.get("name", str(vmid)), f"/api2/json/nodes/{vm['node']}/qemu/{vmid}"
     if vm.get("status") != "running":
         _launcher_start(root, call, name, base)
-    spice = call(f"{base}/spiceproxy", "POST")
-    if "error" in spice or not (spice.get("data") or {}).get("type"):
-        raise _LaunchStop(f"Couldn't open the console of {name}: {spice.get('error', 'no SPICE answer')}")
+    spice = _launcher_spice(root, call, cluster, name, base)
     viewer = shutil.which("remote-viewer")
     if not viewer:
         raise _LaunchStop("remote-viewer isn't installed (package virt-viewer).")
+    key = f"{cluster_name}:{vmid}"
+    app_monitor = int(config.get("console_monitor") or 0)
+    own = config.get("vm_monitors", {}).get(key)
+    monitor = own if isinstance(own, int) and own >= 0 else app_monitor
+    uuid = vm_uuid(call(f"{base}/config").get("data") or {}) if monitor > 0 else None
+    try:
+        apply_console_monitor(app_monitor, monitor, uuid)
+    except OSError:
+        pass  # the console still opens, on the monitor remote-viewer picks
     # The viewer outlives this process; it deletes the .vv file once read
-    subprocess.Popen([viewer, write_vv_file(spice["data"])], start_new_session=True)
+    subprocess.Popen([viewer, write_vv_file(spice["data"], bool(config.get("console_fullscreen")))],
+                     start_new_session=True)
 
 
 def quick_connect(cluster_name: str, vmid: int) -> int:

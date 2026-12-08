@@ -202,6 +202,19 @@ def run(app):
     capture_dialog(app, lambda: psm.PasswordPrompt(app, "spice@pve", "https://pve1.example.com:8006"),
                    lambda path: app.nametowidget(path).pw_entry.insert(0, "example-password"),
                    "linux-password-prompt.png", lambda path: app.nametowidget(path).destroy())
+    # The console address check failing, for a cluster whose node name isn't in this PC's DNS
+    capture_dialog(app, lambda: psm.ConsoleUnreachableDialog(
+                       app, {"name": "Homelab", "host": "https://192.168.1.10:8006", "console_address": "proxmox"},
+                       "http://pve1.home.arpa:3128", "This PC can't find that name in DNS."),
+                   lambda path: None, "linux-console-unreachable.png",
+                   lambda path: app.nametowidget(path).destroy())
+    # Settings → Console display, with two example monitors (xrandr isn't in the test display)
+    capture_dialog(app, lambda: psm.ConsoleDisplayDialog(
+                       app, {"console_monitor": 1, "console_fullscreen": True},
+                       [{"width": 3440, "height": 1440, "primary": True},
+                        {"width": 1920, "height": 1080, "primary": False}]),
+                   lambda path: None, "linux-console-display.png",
+                   lambda path: app.nametowidget(path).destroy())
     os.environ["HOME"] = str(config_dir)  # the launcher is written under ~/.local/share
     showinfo = psm.messagebox.showinfo
     psm.messagebox.showinfo = lambda title, message, **kw: showinfo(

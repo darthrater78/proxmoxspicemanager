@@ -7,7 +7,7 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Current version: 3.0.0** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v3.0.0) · [Changelog](CHANGELOG.md)
+**Current version: 2026.12.08** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.08) · [Changelog](CHANGELOG.md)
 
 ![The Windows app: clusters on the left, the VMs of the selected cluster grouped by node, and the selected VM's details and actions on the right](docs/screenshots/windows-main.png)
 
@@ -28,11 +28,12 @@ Both apps share one version, and every release carries both files.
 
 - **Several clusters**, each logging in with an API token (stored securely) or a username and password (asked for, never saved)
 - **Every SPICE-enabled VM** across a cluster's nodes, grouped by node or in one flat list; search, filter to running or stopped, and sort by any column
-- **One-click consoles** from a VM's Connect button, a double-click or Enter
+- **One-click consoles** from a VM's Connect button, a double-click or Enter. The console address is checked first, with a clear message and a fix when this PC can't reach it
 - **Guest addresses** per network adapter from the QEMU guest agent, with an IPv6 toggle
 - **Power and snapshots:** start, shut down, reboot, force stop, and create, roll back or delete snapshots; select several VMs with Ctrl- or Shift-click to act on them together. The list refreshes as soon as Proxmox finishes the task
 - **Keyboard shortcuts:** Enter opens the console, S starts, Shift+S shuts down, R reboots, P opens snapshots, Ctrl+. force stops, / searches, F5 refreshes
 - **Notes** of your own per VM, alongside the VM's notes from Proxmox
+- **Console display:** the monitor full-screen consoles open on, app-wide or per VM, opening full screen, and a guide to the display memory a VM needs for your screen
 - **Five themes and seven accent colours**
 - **Import and export** of clusters, between machines and between the two apps
 - **App menu entries:** the app itself (Linux `.desktop` file, Windows Start Menu), and on Linux one entry per VM that opens its console directly (`--connect "<cluster>" <vmid>`)
@@ -78,6 +79,31 @@ gh attestation verify Proxmox-SPICE-Manager.exe -R darthrater78/proxmoxspicemana
 gh attestation verify proxmox-spice-manager.py -R darthrater78/proxmoxspicemanager
 ```
 
+## Security architecture
+
+How the apps were built with regard to security, in statements you can check against the code. Both apps follow the same design.
+
+**Design**
+
+- **What is trusted.** The only server is the Proxmox host in a cluster's Host URL, over `https://` only (plain `http://` is refused). Its certificate is either signed by a CA the system trusts or pinned by SHA-256 fingerprint after you confirm it; the pin is checked during the TLS handshake, before a token or password is sent. TLS 1.2 is the minimum. Permissions are Proxmox's own: the apps can do only what the token or user can.
+- **Stored at rest:**
+  - *Config* (`connections.json`, owner-only on Linux): clusters, settings and notes, no secret in plain text.
+  - *API token secrets:* the OS keyring on Linux; DPAPI-encrypted for your Windows account on Windows.
+  - *Passwords:* never stored. Proxmox's login ticket is kept in memory only and renewed hourly.
+  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux; in your own temp folder on Windows), and deleted by remote-viewer once read.
+  - *remote-viewer's settings file:* the apps write only monitor numbers and VM UUIDs into it, nothing secret.
+  - *Debug log* (off by default): events and timings, never secrets, tickets or passwords.
+  - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
+- **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
+- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors.
+- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
+
+**Changes** (newest first)
+
+- 2026-12-08, 2026.12.08: Windows moved off .NET 8, which stopped getting security fixes on 2026-11-10, to .NET 10 LTS. The screenshot tool (dev only, not shipped) moved to Pillow 13 to clear 39 advisories. The new console address check and monitor settings were reviewed with no findings; virt-viewer's settings are rewritten atomically through an unpredictable temporary file, and the Windows monitor lookup loads user32 from System32 only.
+- 2026-09-29, 3.0.0: Linux TLS contexts require TLS 1.2 or newer (an old Python could negotiate 1.0/1.1).
+- 2026-09-28, 3.0.0: skipping TLS verification replaced by certificate pinning, both apps; Windows import encrypts token secrets with DPAPI instead of saving them in plain text; `https://` enforced on save and for password login; remote-viewer looked up in install folders before `PATH`, skipping relative `PATH` entries; `.vv` files given unpredictable names and created exclusively; CI added with pinned actions, required checks on main, Dependabot and dependency review.
+
 ## Configuration
 
 | | Linux | Windows |
@@ -96,6 +122,9 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 | Address shows "agent error" | The agent is enabled but not answering: install and start `qemu-guest-agent` inside the VM. Addresses also need the `VM.GuestAgent.Audit` permission |
 | "Token secret not found" | Edit the cluster and enter the token secret again |
 | Console opens black, or no shared clipboard | Install the guest tools inside the VM: `virtio-win-guest-tools.exe` from the VirtIO ISO on Windows, `spice-vdagent` on Linux (it needs a graphical session). See [proxmox-setup.md](proxmox-setup.md#change-the-display) |
+| "Unable to connect to the graphic server" | The viewer couldn't reach the console address Proxmox gave. The app now checks it first and says which address failed; see [Console connects through](proxmox-setup.md#app-setup). Port 3128 must be open from this PC to Proxmox |
+| Console has bars at the sides, or won't resize to the window | The VM's display memory is too small for the screen: see Settings → Console display for the amount, set it in Proxmox (VM → Hardware → Display → Memory), and stop and start the VM. Resizing also needs the guest tools |
+| Full screen opens on the wrong monitor | Settings → Console display → Full-screen monitor, or Monitor in the VM's details |
 | remote-viewer not found | Install virt-viewer (Getting started, step 2) and restart the app |
 
 **Shut down** asks the guest OS to shut down (it must handle ACPI). **Force stop** ends the VM at once, like pulling the plug.
@@ -105,10 +134,10 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 ```bash
 pip install -r requirements-dev.txt
 bash scripts/check.sh    # version agreement, changelog entry, Python lint, shellcheck
-bash scripts/build.sh    # Windows exe into dist/ (needs the .NET 8 SDK; works on Linux too)
+bash scripts/build.sh    # Windows exe into dist/ (needs the .NET 10 SDK; works on Linux too)
 ```
 
-- `windows/`: the Windows app (C#, WPF, .NET 8)
+- `windows/`: the Windows app (C#, WPF, .NET 10)
 - `proxmox-spice-manager.py`: the Linux app, one standalone file (Python, tkinter)
 - `scripts/`: the checks and build, used by CI and locally
 - `tools/screenshots/`: renders both apps with mock data

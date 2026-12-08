@@ -86,6 +86,8 @@ Then install the guest tools inside the VM. SPICE sessions will open without the
 - **Windows guests** — everything is on the VirtIO ISO. Download [virtio-win.iso](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso), upload it to a Proxmox storage, and attach it to the VM as a CD/DVD drive (**Hardware** → **Add** → **CD/DVD Drive**). In Windows, open the drive and run `virtio-win-guest-tools.exe`: it installs the VirtIO drivers, the SPICE display driver and agent, and the QEMU guest agent in one go. Restart the VM afterwards.
 - **Linux guests** — install `spice-vdagent` (`sudo dnf install spice-vdagent` or `sudo apt install spice-vdagent`)
 
+**Display memory for large screens.** Proxmox gives a SPICE display 16 MB by default, enough for about 1920×1080. For a larger or ultra-wide screen, raise **Memory** in the same **Display** dialog: 64 MB covers up to about 3840×1600 and 128 MB covers 4K and 5120×1440. Too little memory shows as bars at the sides in full screen, or a console that won't resize. **Settings → Console display** in the app works out the amount for each of your monitors. Stop and start the VM after changing it.
+
 **Optional: IP addresses in the app.** To see a VM's IP addresses in the app's Address column, turn on the QEMU guest agent: under the VM's **Options**, edit **QEMU Guest Agent** and check **Use QEMU Guest Agent**, then install the agent inside the guest (`qemu-guest-agent` on Linux; on Windows it comes with `virtio-win-guest-tools.exe`) and restart the VM.
 
 ---
@@ -107,6 +109,23 @@ Enter the name, any of the hosts in the cluster, and how to log in.
 | Windows | Linux |
 |---|---|
 | ![The Add Cluster dialog on Windows with Password selected and the username spice@pve](docs/screenshots/windows-add-cluster-password.png) | ![The Add Cluster dialog on Linux with Password selected](docs/screenshots/linux-add-cluster-password.png) |
+
+**Console connects through** decides which address the console viewer (remote-viewer) connects to. Proxmox's SPICE proxy listens on port 3128 of every node, separately from the web interface on 8006.
+
+- **The host address above** (the default) uses the address from the Host URL, as the Proxmox web interface does. If this PC can reach Proxmox at all, this usually works.
+- **Proxmox's node name** lets Proxmox choose: it gives the node's own name, from its hostname setting (for example `pve1.home.arpa`). That only works if this PC can look the name up, through your DNS server or its hosts file.
+
+Before a console opens, the app checks that the address Proxmox gave can be reached on port 3128. If it can't, the app says which address and why, instead of the viewer's "Unable to connect to the graphic server", and offers to switch to the other choice or try anyway:
+
+| Windows | Linux |
+|---|---|
+| ![The console address check failing on Windows: Proxmox told the viewer to connect through pve1.home.arpa:3128, which this PC can't find in DNS](docs/screenshots/windows-console-unreachable.png) | ![The same message on Linux](docs/screenshots/linux-console-unreachable.png) |
+
+**Settings → Console display** chooses the monitor full-screen consoles open on (a VM can have its own, under **Monitor** in its details), whether consoles open full screen, and shows the display memory each of your monitors needs:
+
+| Windows | Linux |
+|---|---|
+| ![The Console display dialog on Windows: full-screen monitor choices, Open consoles full screen, and the display memory guide](docs/screenshots/windows-console-display.png) | ![The same dialog on Linux, with an ultra-wide and a Full HD monitor](docs/screenshots/linux-console-display.png) |
 
 When the app first connects to the cluster, it asks for the password:
 

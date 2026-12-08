@@ -1,0 +1,58 @@
+<Window x:Class="ProxmoxSpiceManager.Dialogs.ConsoleDisplayDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Console display" Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource ThemeBase}">
+
+    <!-- Settings → Console display; same content as ConsoleDisplayDialog in the Linux app -->
+    <Window.Resources>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource ThemeSubtext0}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource ThemeSubtext0}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="3" Background="{DynamicResource ThemeMauve}"/>
+
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Bottom"
+                    HorizontalAlignment="Right" Margin="24,0,24,20">
+            <Button Content="  Save  " IsDefault="True" Click="OnSave"
+                    Background="{DynamicResource ThemeBlue}" Foreground="{DynamicResource ThemeOnBlue}"
+                    FontWeight="Bold" Padding="18,6" BorderThickness="0" Cursor="Hand"/>
+            <Button Content="Cancel" IsCancel="True" Margin="8,0,0,0"
+                    Background="{DynamicResource ThemeSurface1}" Foreground="{DynamicResource ThemeText}"
+                    Padding="18,6" BorderThickness="0" Cursor="Hand"/>
+        </StackPanel>
+
+        <StackPanel Margin="24,20,24,20">
+            <TextBlock Text="FULL-SCREEN MONITOR" Style="{StaticResource FieldLabel}"/>
+            <StackPanel x:Name="MonitorChoices"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12"
+                       Text="Numbered the way the viewer counts them. If a console opens on the wrong screen, choose another number. A VM can have its own choice under Monitor in its details."/>
+
+            <CheckBox x:Name="FullscreenBox" Content="Open consoles full screen" Foreground="{DynamicResource ThemeText}"/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,16"
+                       Text="The monitor choice applies in full screen. Shift+F11 switches in and out."/>
+
+            <TextBlock Text="DISPLAY MEMORY GUIDE" Style="{StaticResource FieldLabel}"/>
+            <TextBlock Foreground="{DynamicResource ThemeText}" TextWrapping="Wrap"
+                       Text="If a console doesn't fill the screen or won't resize, the VM may have too little display memory for this resolution. Set it in Proxmox: VM → Hardware → Display → Memory, then shut the VM down and start it again."/>
+            <Grid x:Name="MemoryTable" Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+            </Grid>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
+                       Text="Proxmox's default is 16 MB. Each extra guest monitor (SPICE dual, 3 or 4 monitors) needs the same again. The memory comes from the Proxmox host, not from the VM."/>
+        </StackPanel>
+    </DockPanel>
+</Window>

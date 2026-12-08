@@ -1,0 +1,34 @@
+<Window x:Class="ProxmoxSpiceManager.Dialogs.ConsoleUnreachableDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Console address unreachable" Width="500" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource ThemeBase}">
+
+    <!-- Shown instead of remote-viewer's "Unable to connect to the graphic server";
+         same text and buttons as ConsoleUnreachableDialog in the Linux app -->
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="3" Background="{DynamicResource ThemeMauve}"/>
+
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Bottom"
+                    HorizontalAlignment="Right" Margin="24,0,24,20">
+            <Button x:Name="SwitchBtn" IsDefault="True" Click="OnSwitch"
+                    Background="{DynamicResource ThemeBlue}" Foreground="{DynamicResource ThemeOnBlue}"
+                    FontWeight="Bold" Padding="14,6" BorderThickness="0" Cursor="Hand"/>
+            <Button Content="Try anyway" Click="OnAnyway" Margin="8,0,0,0"
+                    Background="{DynamicResource ThemeSurface1}" Foreground="{DynamicResource ThemeText}"
+                    Padding="14,6" BorderThickness="0" Cursor="Hand"/>
+            <Button Content="Cancel" IsCancel="True" Margin="8,0,0,0"
+                    Background="{DynamicResource ThemeSurface1}" Foreground="{DynamicResource ThemeText}"
+                    Padding="14,6" BorderThickness="0" Cursor="Hand"/>
+        </StackPanel>
+
+        <StackPanel Margin="24,20,24,20">
+            <TextBlock Text="Proxmox told the viewer to connect through" Foreground="{DynamicResource ThemeText}"/>
+            <TextBlock x:Name="AddressText" FontFamily="Cascadia Code, Consolas" FontSize="14" FontWeight="Bold"
+                       Foreground="{DynamicResource ThemeText}" Margin="0,6" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ProblemText" Foreground="{DynamicResource ThemeSubtext0}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="AdviceText" Foreground="{DynamicResource ThemeText}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+        </StackPanel>
+    </DockPanel>
+</Window>

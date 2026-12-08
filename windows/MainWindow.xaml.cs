@@ -29,14 +29,17 @@ public partial class MainWindow : Window
     private List<string> _offlineNodes = [];  // named in the summary; their VMs aren't listed
 
     // Single source of truth for the version is <Version> in the csproj.
+    // The <Version> from the csproj as written (2026.12.08, 2026.12.08-2), without the "+commit"
+    // the SDK appends; the assembly version would drop the zero and the -2
     private static readonly string AppVersion =
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(
+            typeof(MainWindow).Assembly)?.InformationalVersion ?? "0.0.0").Split('+')[0];
 
     public MainWindow()
     {
         InitializeComponent();
         Title = $"Proxmox SPICE Manager v{AppVersion}";
-        VersionText.Text = $"for Proxmox VE · v{AppVersion}";
+        VersionText.Text = $"Proxmox VE · v{AppVersion}";
         ReleaseNotesLink.ToolTip = $"What's new in v{AppVersion}";
         _config = ConfigService.Load();
         _config.NoteOptions ??= [];
@@ -1012,6 +1015,7 @@ public partial class MainWindow : Window
             DetailPool.Text = single.PoolOrDash;
             NotesBox.Text = single.Notes;
             NotesBox.Tag = single;
+            MonitorText.Text = MonitorChoiceText(single.VmId);
         }
         else
         {
@@ -1169,36 +1173,94 @@ public partial class MainWindow : Window
         if (auth == null) return;
 
         foreach (var vm in running)
+            await LaunchOneAsync(cluster, auth, vm, viewer);
+    }
+
+    // Open one VM's console. check: test the console address first, and explain (with a way
+    // out) when this PC can't reach it, instead of remote-viewer's bare "Unable to connect to
+    // the graphic server". Same flow as _launch_one in the Linux app.
+    private async Task LaunchOneAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm, string viewer,
+        bool check = true)
+    {
+        StatusLabel.Text = $"Requesting SPICE proxy for {vm.Name}...";
+        DebugLogger.Log($"[SPICE] Launching VM {vm.VmId} ({vm.Name}) on {cluster.Name}, " +
+            $"console via {(cluster.ConsoleViaProxmox ? "proxmox" : "host")}");
+
+        var proxyJson = await ProxmoxApi.RequestAsync(
+            cluster.Host,
+            $"/api2/json/nodes/{vm.Node}/qemu/{vm.VmId}/spiceproxy",
+            "POST", auth, ConsoleCheck.RequestBody(cluster));
+
+        if (proxyJson?.TryGetProperty("data", out var data) != true || data.ValueKind != JsonValueKind.Object)
         {
-            StatusLabel.Text = $"Requesting SPICE proxy for {vm.Name}...";
-
-            var proxyJson = await ProxmoxApi.RequestAsync(
-                cluster.Host,
-                $"/api2/json/nodes/{vm.Node}/qemu/{vm.VmId}/spiceproxy",
-                "POST", auth);
-
-            if (proxyJson?.TryGetProperty("data", out var data) != true)
-            {
-                StatusLabel.Text = $"Failed to get SPICE proxy for VM {vm.VmId}";
-                continue;
-            }
-
-            var vvContent = "[virt-viewer]\n";
-            foreach (var prop in data.EnumerateObject())
-            {
-                var key = prop.Name.Replace("_", "-");
-                var val = prop.Value.ValueKind == JsonValueKind.Number
-                    ? prop.Value.GetRawText()
-                    : prop.Value.GetString() ?? "";
-                vvContent += $"{key}={val}\n";
-            }
-            vvContent += "delete-this-file=1\n";
-
-            var vvPath = ViewerService.WriteVvFile(vvContent);
-
-            ViewerService.LaunchSpice(viewer, vvPath);
-            StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
+            StatusLabel.Text = $"Failed to get SPICE proxy for VM {vm.VmId}";
+            return;
         }
+
+        var proxy = data.TryGetProperty("proxy", out var p) && p.ValueKind == JsonValueKind.String
+            ? p.GetString() ?? "" : "";
+        if (check)
+        {
+            StatusLabel.Text = $"Checking the console address for {vm.Name}...";
+            var problem = await ConsoleCheck.ProblemAsync(proxy);
+            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: {problem ?? "reachable"}");
+            if (problem != null)
+            {
+                await ConsoleUnreachableAsync(cluster, auth, vm, viewer, proxy, problem);
+                return;
+            }
+        }
+        else
+        {
+            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: not checked");
+        }
+
+        await PrepareConsoleDisplayAsync(cluster, auth, vm);
+        var vvPath = ViewerService.WriteVvFile(VvContent(data, _config.ConsoleFullscreen));
+
+        ViewerService.LaunchSpice(viewer, vvPath);
+        StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
+    }
+
+    // The console address failed its check: explain, then switch, try anyway or stop
+    private async Task ConsoleUnreachableAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm, string viewer,
+        string proxy, string problem)
+    {
+        StatusLabel.Text = $"Can't reach the console address for {vm.Name}";
+        var dlg = new Dialogs.ConsoleUnreachableDialog(cluster, proxy, problem) { Owner = this };
+        dlg.ShowDialog();
+        switch (dlg.Choice)
+        {
+            case Dialogs.ConsoleChoice.Switch:
+                cluster.ConsoleAddress = cluster.ConsoleViaProxmox ? "host" : "proxmox";
+                SaveConfig();
+                DebugLogger.Log($"[SPICE] {cluster.Name}: console via {cluster.ConsoleAddress} (chosen after a failed check)");
+                await LaunchOneAsync(cluster, auth, vm, viewer);
+                break;
+            case Dialogs.ConsoleChoice.Anyway:
+                await LaunchOneAsync(cluster, auth, vm, viewer, check: false);
+                break;
+            default:
+                StatusLabel.Text = "Console not opened";
+                break;
+        }
+    }
+
+    // A remote-viewer connection file from Proxmox's spiceproxy answer
+    private static string VvContent(JsonElement data, bool fullscreen)
+    {
+        var vv = new System.Text.StringBuilder("[virt-viewer]\n");
+        foreach (var prop in data.EnumerateObject())
+        {
+            var value = prop.Value.ValueKind == JsonValueKind.Number
+                ? prop.Value.GetRawText()
+                : prop.Value.GetString() ?? "";
+            vv.Append($"{prop.Name.Replace("_", "-")}={value}\n");
+        }
+        vv.Append("delete-this-file=1\n");
+        if (fullscreen)
+            vv.Append("fullscreen=1\n");
+        return vv.ToString();
     }
 
     // ── Snapshots ──────────────────────────────────────────────────────────
@@ -1289,6 +1351,8 @@ public partial class MainWindow : Window
         [
             new($"Edit {clusterName}…", EditCluster, hasCluster),
             new($"Remove {clusterName}…", RemoveCluster, hasCluster),
+            null,
+            new("Console display…", OpenConsoleDisplay),
             null,
             new("Import clusters…", ImportConfig),
             new("Export clusters…", ExportConfig),
@@ -1571,6 +1635,97 @@ public partial class MainWindow : Window
         if (vm.Notes == text) return;
         vm.Notes = text;
         SaveVmNote(vm);
+    }
+
+    // ── Console display ────────────────────────────────────────────────────
+    private List<MonitorInfo>? _monitors;
+
+    private List<MonitorInfo> Monitors(bool refresh = false)
+    {
+        if (refresh || _monitors == null)
+            _monitors = ConsoleDisplay.ListMonitors();
+        return _monitors;
+    }
+
+    private string MonitorName(int number) =>
+        number == 0 ? "Automatic" : ConsoleDisplay.MonitorLabel(number, Monitors());
+
+    // This VM's own full-screen monitor (0 = Automatic), or null to use the app's
+    private int? VmMonitor(int vmid) =>
+        _config.VmMonitors != null && _config.VmMonitors.TryGetValue(VmNoteKey(vmid), out var n) && n >= 0 ? n : null;
+
+    private string MonitorChoiceText(int vmid)
+    {
+        if (VmMonitor(vmid) is int own)
+            return MonitorName(own);
+        return _config.ConsoleMonitor > 0 ? $"App default ({MonitorName(_config.ConsoleMonitor)})" : "App default";
+    }
+
+    private void OnMonitorMenu(object sender, RoutedEventArgs e)
+    {
+        if (NotesBox.Tag is not VmDisplayItem vm) return;
+        var monitors = Monitors(refresh: true);
+        var app = _config.ConsoleMonitor;
+        var entries = new List<MenuEntry?>
+        {
+            new(app > 0 ? $"App default ({MonitorName(app)})" : "App default", () => SetVmMonitor(vm, null)),
+            new("Automatic", () => SetVmMonitor(vm, 0)),
+            null,
+        };
+        for (var n = 1; n <= (monitors.Count > 0 ? monitors.Count : 4); n++)
+        {
+            var number = n;
+            entries.Add(new(ConsoleDisplay.MonitorLabel(n, monitors), () => SetVmMonitor(vm, number)));
+        }
+        ShowMenu(MonitorBtn, PlacementMode.Bottom, entries);
+    }
+
+    private void SetVmMonitor(VmDisplayItem vm, int? number)
+    {
+        _config.VmMonitors ??= [];
+        if (number is int n)
+            _config.VmMonitors[VmNoteKey(vm.VmId)] = n;
+        else
+            _config.VmMonitors.Remove(VmNoteKey(vm.VmId));
+        SaveConfig();
+        MonitorText.Text = MonitorChoiceText(vm.VmId);
+    }
+
+    private void OpenConsoleDisplay()
+    {
+        var dlg = new Dialogs.ConsoleDisplayDialog(_config.ConsoleMonitor, _config.ConsoleFullscreen, Monitors(refresh: true))
+            { Owner = this };
+        if (dlg.ShowDialog() != true) return;
+        _config.ConsoleMonitor = dlg.Monitor;
+        _config.ConsoleFullscreen = dlg.Fullscreen;
+        SaveConfig();
+        if (NotesBox.Tag is VmDisplayItem vm)
+            MonitorText.Text = MonitorChoiceText(vm.VmId);
+    }
+
+    // Just before the viewer starts: put the monitor choice where remote-viewer reads it
+    private async Task PrepareConsoleDisplayAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm)
+    {
+        var appMonitor = _config.ConsoleMonitor;
+        var monitor = VmMonitor(vm.VmId) ?? appMonitor;
+        string? uuid = null;
+        if (monitor > 0)
+        {
+            var conf = await ProxmoxApi.RequestAsync(cluster.Host, $"/api2/json/nodes/{vm.Node}/qemu/{vm.VmId}/config",
+                "GET", auth);
+            if (conf?.TryGetProperty("data", out var data) == true)
+                uuid = ConsoleDisplay.VmUuid(data);
+        }
+        try
+        {
+            ConsoleDisplay.Apply(appMonitor, monitor, uuid);
+            DebugLogger.Log($"[SPICE] Monitor: app {(appMonitor > 0 ? appMonitor : "automatic")}, this VM " +
+                $"{(monitor > 0 ? monitor : "automatic")}, uuid {uuid ?? "unknown"}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            DebugLogger.Log($"[SPICE] Couldn't write remote-viewer's settings: {ex.Message}");
+        }
     }
 
     private void OnNotesMenu(object sender, RoutedEventArgs e)
