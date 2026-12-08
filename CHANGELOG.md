@@ -17,7 +17,8 @@ to the other where the platforms allow it.
 
 ### Fixed
 
-- Easier-to-read text in every theme, both apps: "Stopped", grey labels and detail lines, status colours and Force stop now reach 4.5:1 contrast against the panels they sit on. The light theme (Catppuccin Latte) gained the most: its green "Running" and grey labels were well under. Colours that already passed are unchanged, and the accent keeps the theme's own shade.
+- Easier-to-read text in every theme, both apps: "Stopped", grey labels and detail lines, status colours and Force stop now reach 4.5:1 contrast against the panels they sit on. The light theme (Catppuccin Latte) gained the most: its green "Running" and grey labels were well under. Colours that already passed are unchanged.
+- Readable text on coloured buttons in every theme, both apps: dialog buttons (Save, Connect, Add, Roll back, Create snapshot, Delete) used the theme's darkest colour for their text, which is light in Catppuccin Latte, so they read at about 2:1 there. They now use near-black or white, whichever reads on the button. Nord's red accent is a shade darker so its white text reads.
 
 ### Security
 

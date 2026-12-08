@@ -31,7 +31,8 @@ public static class ThemeManager
         SolidColorBrush Text(Color c) => new(Themes.Legible(c, surfaces));
         res["ThemeOverlay0"] = Text(theme.Overlay0);
         res["ThemeOverlay1"] = Text(theme.Overlay1);
-        res["ThemeText"] = new SolidColorBrush(theme.Text);
+        // Also on Surface1: node band names, Cancel buttons
+        res["ThemeText"] = new SolidColorBrush(Themes.Legible(theme.Text, [.. surfaces, theme.Surface1]));
         res["ThemeSubtext0"] = Text(theme.Subtext0);
         // Also on node bands (Surface1)
         res["ThemeSubtext1"] = new SolidColorBrush(Themes.Legible(theme.Subtext1, [.. surfaces, theme.Surface1]));
@@ -45,9 +46,20 @@ public static class ThemeManager
         res["ThemeMauve"] = new SolidColorBrush(theme.Mauve);
         res["ThemeLavender"] = new SolidColorBrush(theme.Lavender);
 
-        // The accent is a fill, so it keeps the theme's own shade
-        var accentColor = Themes.AccentColor(theme, CurrentAccent);
-        res["ThemeAccent"] = new SolidColorBrush(accentColor);
-        res["ThemeOnAccent"] = new SolidColorBrush(Themes.OnAccent(accentColor));
+        // The accent is a fill: it keeps the theme's own shade unless neither near-black nor
+        // white text reaches 4.5:1 on it (Nord's red), then moves away from its text just enough
+        var accentFill = Themes.AccentColor(theme, CurrentAccent);
+        var onAccent = Themes.OnAccent(accentFill);
+        res["ThemeAccent"] = new SolidColorBrush(Themes.Legible(accentFill, onAccent));
+        res["ThemeOnAccent"] = new SolidColorBrush(onAccent);
+        // Text on a button filled with a theme colour: near-black or white, whichever reads on
+        // it, as on the accent (the theme's Crust is light in light themes). Same as FILL_SLOTS
+        // in the Linux app.
+        foreach (var key in new[] { "Blue", "Sapphire", "Green", "Teal", "Yellow", "Peach", "Red" })
+        {
+            // The shade drawn, after the text adjustment above
+            var fill = ((SolidColorBrush)res["Theme" + key]).Color;
+            res["ThemeOn" + key] = new SolidColorBrush(Themes.OnAccent(fill));
+        }
     }
 }

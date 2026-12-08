@@ -14,7 +14,7 @@
                     Background="{DynamicResource ThemeSurface1}" Foreground="{DynamicResource ThemeText}"
                     Padding="16,6" BorderThickness="0" Cursor="Hand"/>
             <Button DockPanel.Dock="Right" Content="  Rollback  " Click="OnRollback" Margin="0,0,8,0"
-                    Background="{DynamicResource ThemePeach}" Foreground="{DynamicResource ThemeCrust}"
+                    Background="{DynamicResource ThemePeach}" Foreground="{DynamicResource ThemeOnPeach}"
                     FontWeight="Bold" Padding="16,6" BorderThickness="0" Cursor="Hand"/>
             <Button DockPanel.Dock="Right" Content="  Delete  " Click="OnDelete" Margin="0,0,8,0"
                     Foreground="{DynamicResource ThemeRed}"

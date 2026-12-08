@@ -200,9 +200,10 @@ def on_accent(hex_color: str) -> str:
 # (4.5:1) on any of them is moved toward white (dark themes) or black (light themes)
 # just far enough to pass; slots that already pass are left as the theme defines them.
 # Same rule as Themes.Legible in the Windows app.
-TEXT_SLOTS = ("subtext0", "subtext1", "overlay0", "overlay1", "green", "red", "yellow")
+TEXT_SLOTS = ("text", "subtext0", "subtext1", "overlay0", "overlay1", "green", "red", "yellow")
 TEXT_SURFACES = ("base", "mantle", "surface0")
 MIN_CONTRAST = 4.5
+FILL_SLOTS = ("blue", "sapphire", "green", "teal", "yellow", "peach", "red")
 
 
 def legible(fg: str, backgrounds: list[str]) -> str:
@@ -225,11 +226,18 @@ def apply_theme(theme: str, accent: str) -> None:
     C.update(palette)
     surfaces = [palette[s] for s in TEXT_SURFACES]
     for slot in TEXT_SLOTS:
-        extra = [palette["surface1"]] if slot == "subtext1" else []  # node band counts
+        # On surface1 too: node band names and counts, Cancel buttons
+        extra = [palette["surface1"]] if slot in ("text", "subtext1") else []
         C[slot] = legible(palette[slot], surfaces + extra)
-    # The accent is a fill, so it keeps the theme's own shade
-    C["accent"] = palette[ACCENTS.get(accent, ACCENTS[DEFAULT_ACCENT])]
-    C["on_accent"] = on_accent(C["accent"])
+    # The accent is a fill: it keeps the theme's own shade unless neither near-black nor
+    # white text reaches 4.5:1 on it (Nord's red), then moves away from its text just enough
+    fill = palette[ACCENTS.get(accent, ACCENTS[DEFAULT_ACCENT])]
+    C["on_accent"] = on_accent(fill)
+    C["accent"] = legible(fill, [C["on_accent"]])
+    # Text on a button filled with a theme colour: near-black or white, whichever reads
+    # on it, as on the accent (the theme's crust is light in light themes)
+    for slot in FILL_SLOTS:
+        C["on_" + slot] = on_accent(C[slot])  # the shade drawn, after the text adjustment above
 
 
 C = {}
@@ -713,8 +721,8 @@ class ClusterDialog(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Save  ", command=self._save,
-            bg=C["blue"], fg=C["crust"], relief="flat", padx=18, pady=6,
-            hover_bg=C["sapphire"], hover_fg=C["crust"],
+            bg=C["blue"], fg=C["on_blue"], relief="flat", padx=18, pady=6,
+            hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
             font=(FONT, 10, "bold"),
         ).pack(side="right")
 
@@ -844,7 +852,7 @@ class ConsoleUnreachableDialog(tk.Toplevel):
                     bg=C["surface1"], fg=C["text"], hover_bg=C["surface2"],
                     **plain).pack(side="right", padx=(8, 0))
         HoverButton(buttons, text=switch, command=lambda: self._done("switch"),
-                    bg=C["blue"], fg=C["crust"], hover_bg=C["sapphire"], hover_fg=C["crust"],
+                    bg=C["blue"], fg=C["on_blue"], hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
                     relief="flat", padx=14, pady=6,
                     font=(FONT, 10, "bold")).pack(side="right")
         self.bind("<Escape>", lambda e: self.destroy())
@@ -901,8 +909,8 @@ class PasswordPrompt(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Connect  ", command=self._submit,
-            bg=C["blue"], fg=C["crust"], relief="flat", padx=16, pady=5,
-            hover_bg=C["sapphire"], hover_fg=C["crust"],
+            bg=C["blue"], fg=C["on_blue"], relief="flat", padx=16, pady=5,
+            hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
             font=(FONT, 10, "bold"),
         ).pack(side="right")
 
@@ -1005,8 +1013,8 @@ class SnapshotDialog(tk.Toplevel):
         ).pack(side="right")
         HoverButton(
             btn_frame, text="  Rollback  ", command=self._rollback_snapshot,
-            bg=C["peach"], fg=C["crust"], relief="flat", padx=16, pady=6,
-            hover_bg=C["yellow"], hover_fg=C["crust"],
+            bg=C["peach"], fg=C["on_peach"], relief="flat", padx=16, pady=6,
+            hover_bg=C["yellow"], hover_fg=C["on_yellow"],
             font=(FONT, 10, "bold"),
         ).pack(side="right", padx=(0, 8))
         HoverButton(
@@ -1190,8 +1198,8 @@ class SnapshotDialog(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Create  ", command=on_create,
-            bg=C["green"], fg=C["crust"], relief="flat", padx=16, pady=5,
-            hover_bg=C["teal"], hover_fg=C["crust"],
+            bg=C["green"], fg=C["on_green"], relief="flat", padx=16, pady=5,
+            hover_bg=C["teal"], hover_fg=C["on_teal"],
             font=(FONT, 10, "bold"),
         ).pack(side="right")
 
@@ -3569,8 +3577,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
         HoverButton(
             btn_frame, text=" Add ", command=add_option,
-            bg=C["green"], fg=C["crust"], relief="flat", padx=8, pady=4,
-            hover_bg=C["teal"], hover_fg=C["crust"], font=(FONT, 10),
+            bg=C["green"], fg=C["on_green"], relief="flat", padx=8, pady=4,
+            hover_bg=C["teal"], hover_fg=C["on_teal"], font=(FONT, 10),
         ).pack(side="left", padx=(4, 0))
 
         add_entry.bind("<Return>", lambda e: add_option())
@@ -3580,8 +3588,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
         HoverButton(
             bottom_frame, text=" Delete Selected ", command=delete_selected,
-            bg=C["red"], fg=C["crust"], relief="flat", padx=8, pady=4,
-            hover_bg=C["red"], hover_fg=C["crust"], font=(FONT, 10),
+            bg=C["red"], fg=C["on_red"], relief="flat", padx=8, pady=4,
+            hover_bg=C["red"], hover_fg=C["on_red"], font=(FONT, 10),
         ).pack(side="left")
 
         HoverButton(
@@ -4093,8 +4101,8 @@ class IconPickerDialog(tk.Toplevel):
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Install  ", command=self._confirm,
-            bg=C["green"], fg=C["crust"], relief="flat", padx=18, pady=6,
-            hover_bg=C["teal"], hover_fg=C["crust"],
+            bg=C["green"], fg=C["on_green"], relief="flat", padx=18, pady=6,
+            hover_bg=C["teal"], hover_fg=C["on_teal"],
             font=("sans-serif", 10, "bold"),
         ).pack(side="right")
 
@@ -4225,8 +4233,8 @@ class PrereqDialog(tk.Toplevel):
                 HoverButton(
                     install_frame, text=f"  ⬇  Install {pkg}  ",
                     command=lambda p=[pkg]: self._install_pkg(p),
-                    bg=C["peach"], fg=C["crust"], relief="flat", padx=10, pady=3,
-                    hover_bg=C["yellow"], hover_fg=C["crust"],
+                    bg=C["peach"], fg=C["on_peach"], relief="flat", padx=10, pady=3,
+                    hover_bg=C["yellow"], hover_fg=C["on_yellow"],
                     font=("sans-serif", 9, "bold"),
                 ).pack(side="left")
 
@@ -4243,8 +4251,8 @@ class PrereqDialog(tk.Toplevel):
                 main,
                 text=f"  ⬇  Install All Missing ({len(missing_pkgs)})  ",
                 command=lambda p=list(missing_pkgs): self._install_pkg(p),
-                bg=C["peach"], fg=C["crust"], relief="flat", padx=14, pady=8,
-                hover_bg=C["yellow"], hover_fg=C["crust"],
+                bg=C["peach"], fg=C["on_peach"], relief="flat", padx=14, pady=8,
+                hover_bg=C["yellow"], hover_fg=C["on_yellow"],
                 font=("sans-serif", 10, "bold"),
             ).pack(fill="x", pady=(0, 4))
 
@@ -4259,8 +4267,8 @@ class PrereqDialog(tk.Toplevel):
         HoverButton(
             prereq_btn_frame, text="  Re-check  ",
             command=self._recheck,
-            bg=C["blue"], fg=C["crust"], relief="flat", padx=18, pady=6,
-            hover_bg=C["sapphire"], hover_fg=C["crust"],
+            bg=C["blue"], fg=C["on_blue"], relief="flat", padx=18, pady=6,
+            hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
             font=("sans-serif", 10, "bold"),
         ).pack(side="right")
 

@@ -168,7 +168,8 @@ Code refers to slots (`base`, `surface0`, `peach`), never to hex values.
 - **Surfaces, darkest to lightest**: window `crust` → panel `mantle` (inspector, popups, search) → page `base` → card `surface0` (VM rows, chips) → raised `surface1` (node bands, badges, borders) → `surface2` (key-cap borders).
 - **Text**: `text` for names and values, `subtext0` for labels and secondary lines, `subtext1` for data in rows, `overlay1` for placeholders and empty states.
 - **Status**: running `green`, stopped `overlay0`, offline `overlay0`, destructive `red`, in-progress `yellow`.
-- **Contrast**: every slot used as text (`subtext0`, `subtext1`, `overlay0`, `overlay1`, `green`, `red`, `yellow`) is checked when a theme loads against `base`, `mantle` and `surface0` (and `subtext1` against `surface1` too). Under 4.5:1 it moves toward white (dark themes) or black (light themes) just far enough to pass: `legible()` / `Themes.Legible`. The accent keeps the theme's own shade, because it is a fill.
+- **Contrast**: every slot used as text (`text`, `subtext0`, `subtext1`, `overlay0`, `overlay1`, `green`, `red`, `yellow`) is checked when a theme loads against `base`, `mantle` and `surface0` (`text` and `subtext1` against `surface1` too). Under 4.5:1 it moves toward white (dark themes) or black (light themes) just far enough to pass: `legible()` / `Themes.Legible`.
+- **Text on a colour fill** (buttons in `blue`, `green`, `peach`, `red`, …, and the accent) is `on-<slot>`: near-black `#1a1a1a` or white, whichever contrasts more with the shade drawn (`on_accent()`), never `crust`, which is light in light themes. A fill where neither reaches 4.5:1 (Nord's red as accent) moves away from its text just enough.
 
 ## Typography
 
@@ -212,7 +213,7 @@ Hover changes background only, immediately. Popups fade in (WPF default). No oth
 - **Node band**: `surface1` strip, 4px accent bar at its left edge, name bold, "n/m running" right-aligned.
 - **Chip**: pill filters (All, Running, Stopped) and toggles (IPv6, Group by node); selected = filled accent.
 - **Popup menu**: Settings and Sort menus; flat rows, separators, disabled rows dimmed.
-- **Dialog**: `base` background, 3px `mauve` bar on top (`yellow` for the password prompt), field labels 11px `subtext0` in capitals above inputs, inputs `surface0` with `surface1` border. Buttons bottom right: the main one `blue` with `crust` text, then the others `surface1`; Cancel last.
+- **Dialog**: `base` background, 3px `mauve` bar on top (`yellow` for the password prompt), field labels 11px `subtext0` in capitals above inputs, inputs `surface0` with `surface1` border. Buttons bottom right: the main one `blue` with `on-blue` text, then the others `surface1`; Cancel last.
 - **Problem dialog** (console address unreachable): what was attempted, the address in monospace bold, the problem in `subtext0`, then what to do; the main button is the fix.
 
 ## Do's and Don'ts

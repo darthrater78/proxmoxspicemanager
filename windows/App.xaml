@@ -26,5 +26,12 @@
         <SolidColorBrush x:Key="ThemeLavender" Color="#b4befe"/>
         <SolidColorBrush x:Key="ThemeAccent" Color="#fab387"/>
         <SolidColorBrush x:Key="ThemeOnAccent" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnBlue" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnSapphire" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnGreen" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnTeal" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnYellow" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnPeach" Color="#1a1a1a"/>
+        <SolidColorBrush x:Key="ThemeOnRed" Color="#1a1a1a"/>
     </Application.Resources>
 </Application>
