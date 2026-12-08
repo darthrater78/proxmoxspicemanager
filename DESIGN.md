@@ -168,6 +168,7 @@ Code refers to slots (`base`, `surface0`, `peach`), never to hex values.
 - **Surfaces, darkest to lightest**: window `crust` → panel `mantle` (inspector, popups, search) → page `base` → card `surface0` (VM rows, chips) → raised `surface1` (node bands, badges, borders) → `surface2` (key-cap borders).
 - **Text**: `text` for names and values, `subtext0` for labels and secondary lines, `subtext1` for data in rows, `overlay1` for placeholders and empty states.
 - **Status**: running `green`, stopped `overlay0`, offline `overlay0`, destructive `red`, in-progress `yellow`.
+- **Contrast**: every slot used as text (`subtext0`, `subtext1`, `overlay0`, `overlay1`, `green`, `red`, `yellow`) is checked when a theme loads against `base`, `mantle` and `surface0` (and `subtext1` against `surface1` too). Under 4.5:1 it moves toward white (dark themes) or black (light themes) just far enough to pass: `legible()` / `Themes.Legible`. The accent keeps the theme's own shade, because it is a fill.
 
 ## Typography
 
@@ -218,6 +219,7 @@ Hover changes background only, immediately. Popups fade in (WPF default). No oth
 - Do use theme slots in code; never a raw hex in a component.
 - Do build every UI change in both apps in the same commit, and screenshot both (`tools/screenshots/run.sh`).
 - Do keep one accent-filled control per view.
+- Do keep text at 4.5:1 or more in every theme; new text uses a slot the contrast rule covers.
 - Don't add gradients, glass/blur, or shadows beyond the popup shadow.
 - Don't use emoji as icons; icons are line glyphs (`LineIcon` / `Icon*` paths), the same set on both platforms.
 - Don't add a third font weight or a new font family.

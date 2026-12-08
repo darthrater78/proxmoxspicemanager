@@ -10,6 +10,10 @@ to the other where the platforms allow it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Easier-to-read text in every theme, both apps: "Stopped", grey labels and detail lines, status colours and Force stop now reach 4.5:1 contrast against the panels they sit on. The light theme (Catppuccin Latte) gained the most: its green "Running" and grey labels were well under. Colours that already passed are unchanged, and the accent keeps the theme's own shade.
+
 ### Security
 
 - Windows: moved from .NET 8, which stopped getting security updates on 2026-11-10, to .NET 10 (supported until November 2028). The Windows exe still needs nothing installed: the runtime ships inside it.

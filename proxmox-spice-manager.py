@@ -176,21 +176,59 @@ ACCENTS = {
 }
 
 
-def on_accent(hex_color: str) -> str:
-    """Near-black or white, whichever contrasts more with the accent."""
+def luminance(hex_color: str) -> float:
+    """WCAG relative luminance of #rrggbb."""
     def lin(c):
         v = c / 255
         return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
     r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
-    lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-    dark_lum = 0.0103  # relative luminance of #1a1a1a
-    return "#1a1a1a" if (lum + 0.05) / (dark_lum + 0.05) >= 1.05 / (lum + 0.05) else "#ffffff"
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast(a: str, b: str) -> float:
+    """WCAG contrast ratio of two #rrggbb colours."""
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def on_accent(hex_color: str) -> str:
+    """Near-black or white, whichever contrasts more with the accent."""
+    return "#1a1a1a" if contrast(hex_color, "#1a1a1a") >= contrast(hex_color, "#ffffff") else "#ffffff"
+
+
+# Theme slots used as text, and the surfaces that text sits on. A slot under WCAG AA
+# (4.5:1) on any of them is moved toward white (dark themes) or black (light themes)
+# just far enough to pass; slots that already pass are left as the theme defines them.
+# Same rule as Themes.Legible in the Windows app.
+TEXT_SLOTS = ("subtext0", "subtext1", "overlay0", "overlay1", "green", "red", "yellow")
+TEXT_SURFACES = ("base", "mantle", "surface0")
+MIN_CONTRAST = 4.5
+
+
+def legible(fg: str, backgrounds: list[str]) -> str:
+    """fg, or the nearest step toward white/black that reaches MIN_CONTRAST on every background."""
+    target = 255 if luminance(backgrounds[0]) < 0.18 else 0
+    start = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
+    color = fg
+    for step in range(21):
+        t = step / 20
+        # int(x + 0.5): halves round up, as in the Windows app (round() would round to even)
+        color = "#%02x%02x%02x" % tuple(int(v + (target - v) * t + 0.5) for v in start)
+        if min(contrast(color, bg) for bg in backgrounds) >= MIN_CONTRAST:
+            break
+    return color
 
 
 def apply_theme(theme: str, accent: str) -> None:
     """Load a theme and accent into C, the palette every widget reads."""
-    C.update(THEMES.get(theme, THEMES[DEFAULT_THEME]))
-    C["accent"] = C[ACCENTS.get(accent, ACCENTS[DEFAULT_ACCENT])]
+    palette = THEMES.get(theme, THEMES[DEFAULT_THEME])
+    C.update(palette)
+    surfaces = [palette[s] for s in TEXT_SURFACES]
+    for slot in TEXT_SLOTS:
+        extra = [palette["surface1"]] if slot == "subtext1" else []  # node band counts
+        C[slot] = legible(palette[slot], surfaces + extra)
+    # The accent is a fill, so it keeps the theme's own shade
+    C["accent"] = palette[ACCENTS.get(accent, ACCENTS[DEFAULT_ACCENT])]
     C["on_accent"] = on_accent(C["accent"])
 
 
