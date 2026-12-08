@@ -13,6 +13,8 @@ to the other where the platforms allow it.
 ### Added
 
 - **Console connects through**, a new choice per cluster, both apps (Edit cluster): the address from the cluster's Host URL (the default), or Proxmox's own node name. Before, the apps always let Proxmox choose, which hands the viewer the node's hostname: from a PC that can't look that name up, every console failed with remote-viewer's "Unable to connect to the graphic server".
+- **Settings → Console display**, both apps: choose the monitor consoles go full screen on (each listed with its resolution, numbered as the viewer counts them), and whether they open full screen. A VM can have its own monitor, under **Monitor** in its details. The choice is written into remote-viewer's own settings just before each console opens, because remote-viewer reads the monitor only from there, and overwrites it with the last screen used whenever a full-screen console closes.
+- **Display memory guide** in the same dialog: the Proxmox display memory a VM needs to reach each of this PC's monitors, and common resolutions from Full HD to 5K ultra-wide, with where to set it. Too little memory is why a console shows bars or won't resize on a large or ultra-wide screen.
 - **The console address is checked before the viewer opens.** If this PC can't find the name or reach port 3128, the app shows the address Proxmox gave, what went wrong (not in DNS, refused, no answer), what to fix, and buttons to switch to the other choice, try anyway or cancel. The `--connect` launchers on Linux do the same.
 
 ### Fixed

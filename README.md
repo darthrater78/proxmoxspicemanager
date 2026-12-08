@@ -33,6 +33,7 @@ Both apps share one version, and every release carries both files.
 - **Power and snapshots:** start, shut down, reboot, force stop, and create, roll back or delete snapshots; select several VMs with Ctrl- or Shift-click to act on them together. The list refreshes as soon as Proxmox finishes the task
 - **Keyboard shortcuts:** Enter opens the console, S starts, Shift+S shuts down, R reboots, P opens snapshots, Ctrl+. force stops, / searches, F5 refreshes
 - **Notes** of your own per VM, alongside the VM's notes from Proxmox
+- **Console display:** the monitor full-screen consoles open on, app-wide or per VM, opening full screen, and a guide to the display memory a VM needs for your screen
 - **Five themes and seven accent colours**
 - **Import and export** of clusters, between machines and between the two apps
 - **App menu entries:** the app itself (Linux `.desktop` file, Windows Start Menu), and on Linux one entry per VM that opens its console directly (`--connect "<cluster>" <vmid>`)
@@ -97,6 +98,8 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 | "Token secret not found" | Edit the cluster and enter the token secret again |
 | Console opens black, or no shared clipboard | Install the guest tools inside the VM: `virtio-win-guest-tools.exe` from the VirtIO ISO on Windows, `spice-vdagent` on Linux (it needs a graphical session). See [proxmox-setup.md](proxmox-setup.md#change-the-display) |
 | "Unable to connect to the graphic server" | The viewer couldn't reach the console address Proxmox gave. The app now checks it first and says which address failed; see [Console connects through](proxmox-setup.md#app-setup). Port 3128 must be open from this PC to Proxmox |
+| Console has bars at the sides, or won't resize to the window | The VM's display memory is too small for the screen: see Settings → Console display for the amount, set it in Proxmox (VM → Hardware → Display → Memory), and stop and start the VM. Resizing also needs the guest tools |
+| Full screen opens on the wrong monitor | Settings → Console display → Full-screen monitor, or Monitor in the VM's details |
 | remote-viewer not found | Install virt-viewer (Getting started, step 2) and restart the app |
 
 **Shut down** asks the guest OS to shut down (it must handle ACPI). **Force stop** ends the VM at once, like pulling the plug.

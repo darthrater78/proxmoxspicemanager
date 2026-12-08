@@ -27,6 +27,8 @@ COPIES = {
     "linux-password-prompt.png": "linux-password-prompt.png",
     "windows-console-unreachable.png": "windows-console-unreachable.png",
     "linux-console-unreachable.png": "linux-console-unreachable.png",
+    "windows-console-display.png": "windows-console-display.png",
+    "linux-console-display.png": "linux-console-display.png",
     # linux-setup.md
     "linux-prereqs-fedora.png": "linux-prereqs-fedora.png",
     "linux-prereqs-debian.png": "linux-prereqs-debian.png",

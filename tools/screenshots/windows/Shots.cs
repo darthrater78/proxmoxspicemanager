@@ -219,6 +219,14 @@ static class Program
         Pump(600);
         Capture(unreachable, Path.Combine(outDir, "windows-console-unreachable.png"));
         unreachable.Close();
+
+        // Settings → Console display, with this machine's monitors (Wine's: listed by the real code)
+        var display = new ProxmoxSpiceManager.Dialogs.ConsoleDisplayDialog(1, true,
+            ProxmoxSpiceManager.Services.ConsoleDisplay.ListMonitors()) { Owner = w };
+        display.Show();
+        Pump(600);
+        Capture(display, Path.Combine(outDir, "windows-console-display.png"));
+        display.Close();
         Log("add cluster captured");
     }
 

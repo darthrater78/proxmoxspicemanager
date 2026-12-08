@@ -1012,6 +1012,7 @@ public partial class MainWindow : Window
             DetailPool.Text = single.PoolOrDash;
             NotesBox.Text = single.Notes;
             NotesBox.Tag = single;
+            MonitorText.Text = MonitorChoiceText(single.VmId);
         }
         else
         {
@@ -1238,7 +1239,10 @@ public partial class MainWindow : Window
             vvContent += $"{key}={val}\n";
         }
         vvContent += "delete-this-file=1\n";
+        if (_config.ConsoleFullscreen)
+            vvContent += "fullscreen=1\n";
 
+        await PrepareConsoleDisplayAsync(cluster, auth, vm);
         var vvPath = ViewerService.WriteVvFile(vvContent);
 
         ViewerService.LaunchSpice(viewer, vvPath);
@@ -1333,6 +1337,8 @@ public partial class MainWindow : Window
         [
             new($"Edit {clusterName}…", EditCluster, hasCluster),
             new($"Remove {clusterName}…", RemoveCluster, hasCluster),
+            null,
+            new("Console display…", OpenConsoleDisplay),
             null,
             new("Import clusters…", ImportConfig),
             new("Export clusters…", ExportConfig),
@@ -1615,6 +1621,97 @@ public partial class MainWindow : Window
         if (vm.Notes == text) return;
         vm.Notes = text;
         SaveVmNote(vm);
+    }
+
+    // ── Console display ────────────────────────────────────────────────────
+    private List<MonitorInfo>? _monitors;
+
+    private List<MonitorInfo> Monitors(bool refresh = false)
+    {
+        if (refresh || _monitors == null)
+            _monitors = ConsoleDisplay.ListMonitors();
+        return _monitors;
+    }
+
+    private string MonitorName(int number) =>
+        number == 0 ? "Automatic" : ConsoleDisplay.MonitorLabel(number, Monitors());
+
+    // This VM's own full-screen monitor (0 = Automatic), or null to use the app's
+    private int? VmMonitor(int vmid) =>
+        _config.VmMonitors != null && _config.VmMonitors.TryGetValue(VmNoteKey(vmid), out var n) && n >= 0 ? n : null;
+
+    private string MonitorChoiceText(int vmid)
+    {
+        if (VmMonitor(vmid) is int own)
+            return MonitorName(own);
+        return _config.ConsoleMonitor > 0 ? $"App default ({MonitorName(_config.ConsoleMonitor)})" : "App default";
+    }
+
+    private void OnMonitorMenu(object sender, RoutedEventArgs e)
+    {
+        if (NotesBox.Tag is not VmDisplayItem vm) return;
+        var monitors = Monitors(refresh: true);
+        var app = _config.ConsoleMonitor;
+        var entries = new List<MenuEntry?>
+        {
+            new(app > 0 ? $"App default ({MonitorName(app)})" : "App default", () => SetVmMonitor(vm, null)),
+            new("Automatic", () => SetVmMonitor(vm, 0)),
+            null,
+        };
+        for (var n = 1; n <= (monitors.Count > 0 ? monitors.Count : 4); n++)
+        {
+            var number = n;
+            entries.Add(new(ConsoleDisplay.MonitorLabel(n, monitors), () => SetVmMonitor(vm, number)));
+        }
+        ShowMenu(MonitorBtn, PlacementMode.Bottom, entries);
+    }
+
+    private void SetVmMonitor(VmDisplayItem vm, int? number)
+    {
+        _config.VmMonitors ??= [];
+        if (number is int n)
+            _config.VmMonitors[VmNoteKey(vm.VmId)] = n;
+        else
+            _config.VmMonitors.Remove(VmNoteKey(vm.VmId));
+        SaveConfig();
+        MonitorText.Text = MonitorChoiceText(vm.VmId);
+    }
+
+    private void OpenConsoleDisplay()
+    {
+        var dlg = new Dialogs.ConsoleDisplayDialog(_config.ConsoleMonitor, _config.ConsoleFullscreen, Monitors(refresh: true))
+            { Owner = this };
+        if (dlg.ShowDialog() != true) return;
+        _config.ConsoleMonitor = dlg.Monitor;
+        _config.ConsoleFullscreen = dlg.Fullscreen;
+        SaveConfig();
+        if (NotesBox.Tag is VmDisplayItem vm)
+            MonitorText.Text = MonitorChoiceText(vm.VmId);
+    }
+
+    // Just before the viewer starts: put the monitor choice where remote-viewer reads it
+    private async Task PrepareConsoleDisplayAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm)
+    {
+        var appMonitor = _config.ConsoleMonitor;
+        var monitor = VmMonitor(vm.VmId) ?? appMonitor;
+        string? uuid = null;
+        if (monitor > 0)
+        {
+            var conf = await ProxmoxApi.RequestAsync(cluster.Host, $"/api2/json/nodes/{vm.Node}/qemu/{vm.VmId}/config",
+                "GET", auth);
+            if (conf?.TryGetProperty("data", out var data) == true)
+                uuid = ConsoleDisplay.VmUuid(data);
+        }
+        try
+        {
+            ConsoleDisplay.Apply(appMonitor, monitor, uuid);
+            DebugLogger.Log($"[SPICE] Monitor: app {(appMonitor > 0 ? appMonitor : "automatic")}, this VM " +
+                $"{(monitor > 0 ? monitor : "automatic")}, uuid {uuid ?? "unknown"}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            DebugLogger.Log($"[SPICE] Couldn't write remote-viewer's settings: {ex.Message}");
+        }
     }
 
     private void OnNotesMenu(object sender, RoutedEventArgs e)

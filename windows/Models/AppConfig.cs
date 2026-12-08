@@ -42,6 +42,18 @@ public class AppConfig
     [JsonPropertyName("vm_notes")]
     public Dictionary<string, string>? VmNotes { get; set; }
 
+    // Console display (Settings → Console display): full-screen monitor, 1-based as
+    // remote-viewer counts them, 0 = Automatic; open consoles full screen
+    [JsonPropertyName("console_monitor")]
+    public int ConsoleMonitor { get; set; }
+
+    [JsonPropertyName("console_fullscreen")]
+    public bool ConsoleFullscreen { get; set; }
+
+    // A VM's own full-screen monitor, keyed like VmNotes ("cluster:vmid"); missing = the app's
+    [JsonPropertyName("vm_monitors")]
+    public Dictionary<string, int>? VmMonitors { get; set; }
+
     [JsonPropertyName("debug_logging")]
     public bool DebugLogging { get; set; }
 }

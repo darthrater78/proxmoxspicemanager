@@ -214,6 +214,7 @@ Hover changes background only, immediately. Popups fade in (WPF default). No oth
 - **Chip**: pill filters (All, Running, Stopped) and toggles (IPv6, Group by node); selected = filled accent.
 - **Popup menu**: Settings and Sort menus; flat rows, separators, disabled rows dimmed.
 - **Dialog**: `base` background, 3px `mauve` bar on top (`yellow` for the password prompt), field labels 11px `subtext0` in capitals above inputs, inputs `surface0` with `surface1` border. Buttons bottom right: the main one `blue` with `on-blue` text, then the others `surface1`; Cancel last.
+- **Inspector choice row** (Notes, Monitor): label in `subtext0`, value box on `base` with a `surface1` border and a chevron, opening a popup menu.
 - **Problem dialog** (console address unreachable): what was attempted, the address in monospace bold, the problem in `subtext0`, then what to do; the main button is the fix.
 
 ## Do's and Don'ts

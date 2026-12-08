@@ -208,6 +208,13 @@ def run(app):
                        "http://pve1.home.arpa:3128", "This PC can't find that name in DNS."),
                    lambda path: None, "linux-console-unreachable.png",
                    lambda path: app.nametowidget(path).destroy())
+    # Settings → Console display, with two example monitors (xrandr isn't in the test display)
+    capture_dialog(app, lambda: psm.ConsoleDisplayDialog(
+                       app, {"console_monitor": 1, "console_fullscreen": True},
+                       [{"width": 3440, "height": 1440, "primary": True},
+                        {"width": 1920, "height": 1080, "primary": False}]),
+                   lambda path: None, "linux-console-display.png",
+                   lambda path: app.nametowidget(path).destroy())
     os.environ["HOME"] = str(config_dir)  # the launcher is written under ~/.local/share
     showinfo = psm.messagebox.showinfo
     psm.messagebox.showinfo = lambda title, message, **kw: showinfo(
