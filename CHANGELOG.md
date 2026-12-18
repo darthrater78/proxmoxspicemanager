@@ -16,6 +16,7 @@ to the other where the platforms allow it.
 ### Changed
 
 - **Versions are now release dates** (this one is 2026.12.08), for both apps, instead of 3.x numbers. The release after 3.0.0.
+- **Current screenshots** in the README and setup guide: Console display, Snapshots and Edit Cluster with a pinned certificate are new, for both apps; the main window shows a VM's Proxmox notes and its console monitor; the example VMs run current Fedora and Ubuntu releases.
 
 ### Added
 

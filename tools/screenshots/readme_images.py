@@ -29,6 +29,10 @@ COPIES = {
     "linux-console-unreachable.png": "linux-console-unreachable.png",
     "windows-console-display.png": "windows-console-display.png",
     "linux-console-display.png": "linux-console-display.png",
+    "windows-snapshots.png": "windows-snapshots.png",
+    "linux-snapshots.png": "linux-snapshots.png",
+    "windows-edit-cluster.png": "windows-edit-cluster.png",
+    "linux-edit-cluster.png": "linux-edit-cluster.png",
     # linux-setup.md
     "linux-prereqs-fedora.png": "linux-prereqs-fedora.png",
     "linux-prereqs-debian.png": "linux-prereqs-debian.png",

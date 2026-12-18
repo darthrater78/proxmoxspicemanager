@@ -60,6 +60,18 @@ The Settings menu: clusters, import and export, the debug log, prerequisites and
 
 ![The Linux Settings menu open](docs/screenshots/linux-settings.png)
 
+Console display: pick the full-screen monitor, open consoles full screen, and check the display memory each monitor needs:
+
+| Windows | Linux |
+|---|---|
+| ![The Console display dialog on Windows: full-screen monitor choices, Open consoles full screen, and the display memory guide](docs/screenshots/windows-console-display.png) | ![The same dialog on Linux, with an ultra-wide and a Full HD monitor](docs/screenshots/linux-console-display.png) |
+
+Snapshots for a VM, with Create, Delete and Rollback:
+
+| Windows | Linux |
+|---|---|
+| ![The Snapshots dialog on Windows showing three snapshots for win11-dev, newest first](docs/screenshots/windows-snapshots.png) | ![The same dialog on Linux](docs/screenshots/linux-snapshots.png) |
+
 Screenshots use mock clusters; [`tools/screenshots/`](tools/screenshots/README.md) renders them.
 
 ## Security
@@ -68,6 +80,12 @@ Screenshots use mock clusters; [`tools/screenshots/`](tools/screenshots/README.m
 - **Passwords** are never saved. The app asks when it connects, keeps Proxmox's login ticket in memory, and renews it every hour.
 - **Certificates:** one signed by a CA your system trusts just works. Proxmox's self-signed certificate is shown with its SHA-256 fingerprint the first time; compare it with Node → System → Certificates in Proxmox, confirm, and the app pins it for that cluster, like an SSH host key. A different certificate later brings up a warning before anything is sent. Plain `http://` hosts are refused.
 - **Export files** contain secrets in plain text. Keep them safe and delete them once imported.
+
+A pinned certificate shows in Edit Cluster, with Forget to clear it:
+
+| Windows | Linux |
+|---|---|
+| ![Edit Cluster on Windows for the Homelab cluster, showing the pinned certificate's SHA-256 fingerprint and a Forget button](docs/screenshots/windows-edit-cluster.png) | ![The same dialog on Linux](docs/screenshots/linux-edit-cluster.png) |
 
 ### Verifying a download
 

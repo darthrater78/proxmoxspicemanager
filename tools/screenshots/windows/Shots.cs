@@ -88,7 +88,7 @@ static class Program
                 ApplyAppearance("Catppuccin Mocha", Themes.DefaultAccent);
                 Call(window, "RefreshClusterList");
                 CaptureStates(window, outDir);
-                CaptureAddCluster(window, outDir);
+                CaptureDialogs(window, outDir);
                 if (args.Length > 1)
                     CaptureProposals(window, args[1], outDir);
             }
@@ -180,54 +180,88 @@ static class Program
         Log("states captured");
     }
 
-    // First-run setup: the Add Cluster dialog, filled in, not modal so capturing can go on
-    static void CaptureAddCluster(MainWindow w, string outDir)
+    // The dialogs, filled in, shown not modal so capturing can go on
+    static void CaptureDialogs(MainWindow w, string outDir)
     {
-        var dialog = new ProxmoxSpiceManager.Dialogs.ClusterDialog(Get<AppConfig>(w, "_config")) { Owner = w };
+        CaptureClusterDialogs(w, outDir);
+        CaptureConsoleDialogs(w, outDir);
+        CaptureSnapshots(w, outDir);
+        Log("dialogs captured");
+    }
+
+    // Show a dialog, let it lay out (and fill it in, if it loads data when shown), capture it, close it
+    static void CaptureDialog(MainWindow owner, Window dialog, string path, Action? afterShow = null)
+    {
+        dialog.Owner = owner;
+        dialog.Show();
+        Pump(600);
+        if (afterShow != null)
+        {
+            afterShow();
+            Pump(600);
+        }
+        Capture(dialog, path);
+        dialog.Close();
+    }
+
+    // Add Cluster (token, then user and password), the password prompt, and Edit Cluster with a pinned certificate
+    static void CaptureClusterDialogs(MainWindow w, string outDir)
+    {
+        var config = Get<AppConfig>(w, "_config");
+        var dialog = new ProxmoxSpiceManager.Dialogs.ClusterDialog(config);
         ((TextBox)dialog.FindName("NameBox")).Text = "Homelab";
         ((TextBox)dialog.FindName("HostBox")).Text = "https://pve1.example.com:8006";
         ((TextBox)dialog.FindName("TokenIdBox")).Text = "spice@pve!spice-manager";
-        ((PasswordBox)dialog.FindName("TokenSecretBox")).Password = "00000000-0000-0000-0000-000000000000";
-        dialog.Show();
-        Pump(600);
-        Capture(dialog, Path.Combine(outDir, "windows-add-cluster.png"));
-        dialog.Close();
+        ((PasswordBox)dialog.FindName("TokenSecretBox")).Password = MockSecret;
+        CaptureDialog(w, dialog, Path.Combine(outDir, "windows-add-cluster.png"));
 
-        // The same with a Proxmox user and password, and the prompt that asks for the password
-        dialog = new ProxmoxSpiceManager.Dialogs.ClusterDialog(Get<AppConfig>(w, "_config")) { Owner = w };
+        dialog = new ProxmoxSpiceManager.Dialogs.ClusterDialog(config);
         ((TextBox)dialog.FindName("NameBox")).Text = "Homelab";
         ((TextBox)dialog.FindName("HostBox")).Text = "https://pve1.example.com:8006";
         ((RadioButton)dialog.FindName("PasswordRadio")).IsChecked = true;
         ((TextBox)dialog.FindName("UsernameBox")).Text = "spice@pve";
-        dialog.Show();
-        Pump(600);
-        Capture(dialog, Path.Combine(outDir, "windows-add-cluster-password.png"));
-        dialog.Close();
+        CaptureDialog(w, dialog, Path.Combine(outDir, "windows-add-cluster-password.png"));
 
-        var prompt = new ProxmoxSpiceManager.Dialogs.PasswordDialog("spice@pve", "https://pve1.example.com:8006") { Owner = w };
+        var prompt = new ProxmoxSpiceManager.Dialogs.PasswordDialog("spice@pve", "https://pve1.example.com:8006");
         ((PasswordBox)prompt.FindName("PasswordBox")).Password = "example-password";
-        prompt.Show();
-        Pump(600);
-        Capture(prompt, Path.Combine(outDir, "windows-password-prompt.png"));
-        prompt.Close();
+        CaptureDialog(w, prompt, Path.Combine(outDir, "windows-password-prompt.png"));
 
-        // The console address check failing, for a cluster whose node name isn't in this PC's DNS
+        var edit = new ProxmoxSpiceManager.Dialogs.ClusterDialog(config, new ClusterConfig
+        {
+            Name = "Homelab",
+            Host = "https://homelab.example.com:8006",
+            AuthMethod = "token",
+            TokenId = "spice@pve!spice-manager",
+            TlsFingerprint = MockPin,
+            ConsoleAddress = "host",
+        });
+        ((PasswordBox)edit.FindName("TokenSecretBox")).Password = MockSecret;
+        CaptureDialog(w, edit, Path.Combine(outDir, "windows-edit-cluster.png"));
+    }
+
+    // The console address check failing (node name not in this PC's DNS), and Settings → Console display
+    static void CaptureConsoleDialogs(MainWindow w, string outDir)
+    {
         var unreachable = new ProxmoxSpiceManager.Dialogs.ConsoleUnreachableDialog(
             new ClusterConfig { Name = "Homelab", Host = "https://192.168.1.10:8006", ConsoleAddress = "proxmox" },
-            "http://pve1.home.arpa:3128", "This PC can't find that name in DNS.") { Owner = w };
-        unreachable.Show();
-        Pump(600);
-        Capture(unreachable, Path.Combine(outDir, "windows-console-unreachable.png"));
-        unreachable.Close();
+            "http://pve1.home.arpa:3128", "This PC can't find that name in DNS.");
+        CaptureDialog(w, unreachable, Path.Combine(outDir, "windows-console-unreachable.png"));
 
-        // Settings → Console display, with this machine's monitors (Wine's: listed by the real code)
-        var display = new ProxmoxSpiceManager.Dialogs.ConsoleDisplayDialog(1, true,
-            ProxmoxSpiceManager.Services.ConsoleDisplay.ListMonitors()) { Owner = w };
-        display.Show();
-        Pump(600);
-        Capture(display, Path.Combine(outDir, "windows-console-display.png"));
-        display.Close();
-        Log("add cluster captured");
+        var display = new ProxmoxSpiceManager.Dialogs.ConsoleDisplayDialog(1, true, MockMonitors);
+        CaptureDialog(w, display, Path.Combine(outDir, "windows-console-display.png"));
+    }
+
+    // Snapshots for VM 101, filled in after it loads. Its empty Host makes ProxmoxApi.RequestAsync
+    // return null before any request, so the dialog never reaches the network.
+    static void CaptureSnapshots(MainWindow w, string outDir)
+    {
+        var snaps = new ProxmoxSpiceManager.Dialogs.SnapshotDialog(
+            MockVms.First(v => v.VmId == 101), new ClusterConfig { Name = "Homelab", Host = "" }, new AuthInfo());
+        CaptureDialog(w, snaps, Path.Combine(outDir, "windows-snapshots.png"), () =>
+        {
+            ((DataGrid)snaps.FindName("SnapGrid")).ItemsSource = MockSnapshots;
+            ((TextBlock)snaps.FindName("SnapStatus")).Text = $"{MockSnapshots.Length} snapshot(s)";
+        });
     }
 
     static MainWindow CreateWindow() => new()
@@ -245,6 +279,12 @@ static class Program
         config.VmSort = "vmid";
         config.VmSortDesc = false;
         config.ShowIpv6 = false;
+        // Console display: Monitor 1 and full screen app-wide, no per-VM choices,
+        // with the same two monitors as Linux in place of Wine's one
+        config.ConsoleMonitor = 1;
+        config.ConsoleFullscreen = true;
+        config.VmMonitors = null;
+        typeof(MainWindow).GetField("_monitors", F)!.SetValue(w, new List<MonitorInfo>(MockMonitors));
         ((ToggleButton)w.FindName("GroupToggle")).IsChecked = true;
         ((ToggleButton)w.FindName("Ipv6Toggle")).IsChecked = false;
         Call(w, "ApplySortAndGrouping");
@@ -269,16 +309,36 @@ static class Program
         Pump(600);
     }
 
+    static readonly List<MonitorInfo> MockMonitors =
+    [
+        new(3440, 1440, true),
+        new(1920, 1080, false),
+    ];
+
+    static readonly ProxmoxSpiceManager.Dialogs.SnapshotItem[] MockSnapshots =
+    [
+        new("before-driver-update", "2026-12-15  18:42:10", "Before VirtIO driver update"),
+        new("monthly", "2026-12-01  09:00:00", "Monthly checkpoint"),
+        new("clean-install", "2026-11-02  14:15:22", "Fresh install with guest tools"),
+    ];
+
+    // Placeholders, not credentials: the nil UUID, and a made-up certificate fingerprint
+    const string MockSecret = "00000000-0000-0000-0000-000000000000";
+
+    const string MockPin =
+        "4A:8F:21:C9:0E:73:B5:62:D4:19:E0:5A:88:3C:F1:27:" +
+        "9B:60:4D:E2:15:7A:C8:30:F4:6E:91:2B:08:53:DA:7C";
+
     static readonly VmDisplayItem[] MockVms =
     [
-        new() { VmId = 101, Name = "win11-dev", Node = "pve1", Pool = "desktops", SnapCount = 3, Status = "running", HasAgent = true, Ips = [("Ethernet", "10.20.30.41"), ("Ethernet 2", "192.168.50.41"), ("Ethernet", "2001:db8:20::41")], OsType = "win11", Notes = "Daily driver" },
-        new() { VmId = 102, Name = "fedora-43-ws", Node = "pve1", Pool = "desktops", SnapCount = 1, Status = "running", HasAgent = true, Ips = [("Ethernet", "10.20.30.42")], OsType = "l26", Notes = "", ProxmoxNotes = "## Build workstation\nSee the wiki for the toolchain setup." },
-        new() { VmId = 103, Name = "ubuntu-2404-desk", Node = "pve2", Pool = "desktops", SnapCount = 0, Status = "stopped", HasAgent = true, IpNote = "", OsType = "l26", Notes = "" },
+        new() { VmId = 101, Name = "win11-dev", Node = "pve1", Pool = "desktops", SnapCount = 3, Status = "running", HasAgent = true, Ips = [("Ethernet", "10.20.30.41"), ("Ethernet 2", "192.168.50.41"), ("Ethernet", "2001:db8:20::41")], OsType = "win11", Notes = "Daily driver", ProxmoxNotes = "Golden image: rebuilt monthly" },
+        new() { VmId = 102, Name = "fedora-45-ws", Node = "pve1", Pool = "desktops", SnapCount = 1, Status = "running", HasAgent = true, Ips = [("enp6s18", "10.20.30.42")], OsType = "l26", Notes = "", ProxmoxNotes = "## Build workstation\nSee the wiki for the toolchain setup." },
+        new() { VmId = 103, Name = "ubuntu-2604", Node = "pve2", Pool = "desktops", SnapCount = 0, Status = "stopped", HasAgent = true, IpNote = "", OsType = "l26", Notes = "" },
         new() { VmId = 110, Name = "kali-lab", Node = "pve2", Pool = "security", SnapCount = 5, Status = "running", HasAgent = false, IpNote = "no agent", OsType = "l26", Notes = "Testing" },
         new() { VmId = 120, Name = "win-server-2025", Node = "pve1", Pool = "servers", SnapCount = 2, Status = "running", HasAgent = true, Ips = [("Ethernet", "10.20.30.60")], OsType = "win11", Notes = "Domain controller" },
         new() { VmId = 121, Name = "debian-13-build", Node = "pve3", Pool = "servers", SnapCount = 0, Status = "stopped", HasAgent = true, IpNote = "", OsType = "l26", Notes = "" },
         new() { VmId = 130, Name = "win10-legacy", Node = "pve3", Pool = "desktops", SnapCount = 1, Status = "stopped", HasAgent = true, IpNote = "", OsType = "win10", Notes = "Keep for old apps" },
-        new() { VmId = 140, Name = "arch-sandbox", Node = "pve2", Pool = "", SnapCount = 4, Status = "running", HasAgent = true, Ips = [("Ethernet", "10.20.30.75")], OsType = "l26", Notes = "", ProxmoxNotes = "Reset weekly from the base snapshot" },
+        new() { VmId = 140, Name = "arch-sandbox", Node = "pve2", Pool = "", SnapCount = 4, Status = "running", HasAgent = true, Ips = [("enp6s18", "10.20.30.75")], OsType = "l26", Notes = "", ProxmoxNotes = "Reset weekly from the base snapshot" },
     ];
 
     // Design prototypes: loose XAML files (no code-behind) bound to ProposalData
@@ -440,9 +500,9 @@ public class ProposalData
     public List<PVm> Vms { get; } =
     [
         new() { Id = 101, Name = "win11-dev", Windows = true, OsLabel = "Windows 11", Node = "pve1", Pool = "desktops", Ip = "10.20.30.41", Snaps = 3, Running = true, Notes = "Daily driver", Selected = true },
-        new() { Id = 102, Name = "fedora-43-ws", OsLabel = "Linux", Node = "pve1", Pool = "desktops", Ip = "10.20.30.42", Snaps = 1, Running = true },
+        new() { Id = 102, Name = "fedora-45-ws", OsLabel = "Linux", Node = "pve1", Pool = "desktops", Ip = "10.20.30.42", Snaps = 1, Running = true },
         new() { Id = 120, Name = "win-server-2025", Windows = true, OsLabel = "Windows Server", Node = "pve1", Pool = "servers", Ip = "10.20.30.60", Snaps = 2, Running = true, Notes = "Domain controller" },
-        new() { Id = 103, Name = "ubuntu-2404-desk", OsLabel = "Linux", Node = "pve2", Pool = "desktops", Snaps = 0, Running = false },
+        new() { Id = 103, Name = "ubuntu-2604", OsLabel = "Linux", Node = "pve2", Pool = "desktops", Snaps = 0, Running = false },
         new() { Id = 110, Name = "kali-lab", OsLabel = "Linux", Node = "pve2", Pool = "security", Ip = "no agent", Snaps = 5, Running = true, Notes = "Testing" },
         new() { Id = 140, Name = "arch-sandbox", OsLabel = "Linux", Node = "pve2", Pool = "", Ip = "10.20.30.75", Snaps = 4, Running = true },
         new() { Id = 121, Name = "debian-13-build", OsLabel = "Linux", Node = "pve3", Pool = "servers", Snaps = 0, Running = false },
