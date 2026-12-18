@@ -1173,7 +1173,9 @@ class SnapshotDialog(tk.Toplevel):
         self.snap_tree.heading("date", text="DATE")
         self.snap_tree.heading("description", text="DESCRIPTION")
         self.snap_tree.column("name", width=160, minwidth=100)
-        self.snap_tree.column("date", width=160, minwidth=100)
+        # Wide enough for a whole date and time in this system's font, padding included
+        date_width = tkfont.Font(font=(FONT, 10)).measure("2026-12-15  18:42:10") + 24
+        self.snap_tree.column("date", width=date_width, minwidth=date_width, stretch=False)
         self.snap_tree.column("description", width=250, minwidth=100)
 
         scrollbar = ttk.Scrollbar(
