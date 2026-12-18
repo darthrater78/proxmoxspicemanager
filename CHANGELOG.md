@@ -33,6 +33,7 @@ to the other where the platforms allow it.
 
 ### Security
 
+- Releases are published from a GitHub `release` environment that only version tags (`v*`) can deploy from, on top of the existing checks that the tag is on the default branch and CI passed on it.
 - Windows: moved from .NET 8, which stopped getting security updates on 2026-11-10, to .NET 10 (supported until November 2028). The Windows exe still needs nothing installed: the runtime ships inside it.
 
 ## [3.0.0] - 2026-09-29

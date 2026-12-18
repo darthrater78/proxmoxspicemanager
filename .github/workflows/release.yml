@@ -89,6 +89,8 @@ jobs:
     needs: gate
     runs-on: windows-latest
     timeout-minutes: 20
+    # The repo's "release" environment only lets v* tags deploy (Settings → Environments)
+    environment: release
     permissions:
       contents: write       # create the release
       id-token: write       # sign the provenance attestation
