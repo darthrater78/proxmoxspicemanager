@@ -33,7 +33,7 @@ Both apps share one version, and every release carries both files.
 - **Power and snapshots:** start, shut down, reboot, force stop, and create, roll back or delete snapshots; select several VMs with Ctrl- or Shift-click to act on them together. The list refreshes as soon as Proxmox finishes the task
 - **Keyboard shortcuts:** Enter opens the console, S starts, Shift+S shuts down, R reboots, P opens snapshots, Ctrl+. force stops, / searches, F5 refreshes
 - **Notes** of your own per VM, alongside the VM's notes from Proxmox
-- **Console display:** the monitor full-screen consoles open on, app-wide or per VM, opening full screen, and a guide to the display memory a VM needs for your screen
+- **Console display:** the monitor full-screen consoles open on and whether they open full screen, app-wide or per VM, an outline that shows which screen a monitor number is, and the display memory a VM needs for your screen
 - **Five themes and seven accent colours**
 - **Import and export** of clusters, between machines and between the two apps
 - **App menu entries:** the app itself (Linux `.desktop` file, Windows Start Menu), and on Linux one entry per VM that opens its console directly (`--connect "<cluster>" <vmid>`)
@@ -118,7 +118,7 @@ How the apps were built with regard to security, in statements you can check aga
 
 **Changes** (newest first)
 
-- 2026-12-08, 2026.12.08: Windows moved off .NET 8, which stopped getting security fixes on 2026-11-10, to .NET 10 LTS. The screenshot tool (dev only, not shipped) moved to Pillow 13 to clear 39 advisories. The new console address check and monitor settings were reviewed with no findings; virt-viewer's settings are rewritten atomically through an unpredictable temporary file, and the Windows monitor lookup loads user32 from System32 only. The release job runs in a GitHub `release` environment that only `v*` tags can use (2026-12-18).
+- 2026-12-08, 2026.12.08: Windows moved off .NET 8, which stopped getting security fixes on 2026-11-10, to .NET 10 LTS. The screenshot tool (dev only, not shipped) moved to Pillow 13 to clear 39 advisories. The new console address check and monitor settings were reviewed with no findings; virt-viewer's settings are rewritten atomically through an unpredictable temporary file, and the Windows monitor lookup loads user32 from System32 only. The release job runs in a GitHub `release` environment that only `v*` tags can use (2026-12-18). The monitor outline and per-VM full screen were reviewed (2026-12-18): the outline is a click-through window that never takes focus and closes after two seconds, the Windows monitor lookup (EnumDisplayMonitors, GetMonitorInfo, SetWindowPos) loads user32 from System32 only, and the new `vm_fullscreen` setting holds only true/false per VM.
 - 2026-09-29, 3.0.0: Linux TLS contexts require TLS 1.2 or newer (an old Python could negotiate 1.0/1.1).
 - 2026-09-28, 3.0.0: skipping TLS verification replaced by certificate pinning, both apps; Windows import encrypts token secrets with DPAPI instead of saving them in plain text; `https://` enforced on save and for password login; remote-viewer looked up in install folders before `PATH`, skipping relative `PATH` entries; `.vv` files given unpredictable names and created exclusively; CI added with pinned actions, required checks on main, Dependabot and dependency review.
 
@@ -142,7 +142,8 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 | Console opens black, or no shared clipboard | Install the guest tools inside the VM: `virtio-win-guest-tools.exe` from the VirtIO ISO on Windows, `spice-vdagent` on Linux (it needs a graphical session). See [proxmox-setup.md](proxmox-setup.md#change-the-display) |
 | "Unable to connect to the graphic server" | The viewer couldn't reach the console address Proxmox gave. The app now checks it first and says which address failed; see [Console connects through](proxmox-setup.md#app-setup). Port 3128 must be open from this PC to Proxmox |
 | Console has bars at the sides, or won't resize to the window | The VM's display memory is too small for the screen: see Settings → Console display for the amount, set it in Proxmox (VM → Hardware → Display → Memory), and stop and start the VM. Resizing also needs the guest tools |
-| Full screen opens on the wrong monitor | Settings → Console display → Full-screen monitor, or Monitor in the VM's details |
+| Full screen opens on the wrong monitor | Settings → Console display → Full-screen monitor, or Monitor in the VM's details; the outline shows which screen each number is |
+| Choosing a monitor changes nothing | The monitor applies only in full screen: tick Open full screen in the VM's details, or Open consoles full screen in Settings → Console display |
 | remote-viewer not found | Install virt-viewer (Getting started, step 2) and restart the app |
 
 **Shut down** asks the guest OS to shut down (it must handle ACPI). **Force stop** ends the VM at once, like pulling the plug.

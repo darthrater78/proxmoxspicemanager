@@ -1015,7 +1015,7 @@ public partial class MainWindow : Window
             DetailPool.Text = single.PoolOrDash;
             NotesBox.Text = single.Notes;
             NotesBox.Tag = single;
-            MonitorText.Text = MonitorChoiceText(single.VmId);
+            ShowConsoleChoices(single.VmId);
         }
         else
         {
@@ -1216,7 +1216,7 @@ public partial class MainWindow : Window
         }
 
         await PrepareConsoleDisplayAsync(cluster, auth, vm);
-        var vvPath = ViewerService.WriteVvFile(VvContent(data, _config.ConsoleFullscreen));
+        var vvPath = ViewerService.WriteVvFile(VvContent(data, VmFullscreen(vm.VmId, $"{cluster.Name}:{vm.VmId}")));
 
         ViewerService.LaunchSpice(viewer, vvPath);
         StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
@@ -1651,8 +1651,9 @@ public partial class MainWindow : Window
         number == 0 ? "Automatic" : ConsoleDisplay.MonitorLabel(number, Monitors());
 
     // This VM's own full-screen monitor (0 = Automatic), or null to use the app's
-    private int? VmMonitor(int vmid) =>
-        _config.VmMonitors != null && _config.VmMonitors.TryGetValue(VmNoteKey(vmid), out var n) && n >= 0 ? n : null;
+    // key: the VM's "cluster:vmid", when it is not the selected cluster's (a launch in progress)
+    private int? VmMonitor(int vmid, string? key = null) =>
+        _config.VmMonitors != null && _config.VmMonitors.TryGetValue(key ?? VmNoteKey(vmid), out var n) && n >= 0 ? n : null;
 
     private string MonitorChoiceText(int vmid)
     {
@@ -1688,7 +1689,9 @@ public partial class MainWindow : Window
         else
             _config.VmMonitors.Remove(VmNoteKey(vm.VmId));
         SaveConfig();
-        MonitorText.Text = MonitorChoiceText(vm.VmId);
+        ShowConsoleChoices(vm.VmId);
+        if ((number ?? _config.ConsoleMonitor) is > 0 and var shown)
+            MonitorOutline.Show(shown, Monitors());
     }
 
     private void OpenConsoleDisplay()
@@ -1700,14 +1703,53 @@ public partial class MainWindow : Window
         _config.ConsoleFullscreen = dlg.Fullscreen;
         SaveConfig();
         if (NotesBox.Tag is VmDisplayItem vm)
-            MonitorText.Text = MonitorChoiceText(vm.VmId);
+            ShowConsoleChoices(vm.VmId);
+    }
+
+    // This VM's full screen: its own choice, else the app's (Settings → Console display)
+    private bool VmFullscreen(int vmid, string? key = null) =>
+        _config.VmFullscreen != null && _config.VmFullscreen.TryGetValue(key ?? VmNoteKey(vmid), out var on)
+            ? on : _config.ConsoleFullscreen;
+
+    // The inspector's full-screen box: kept for this VM only while it differs from the app's
+    private void OnInspectorFullscreen(object sender, RoutedEventArgs e)
+    {
+        if (NotesBox.Tag is not VmDisplayItem vm)
+            return;
+        var on = FullscreenBox.IsChecked == true;
+        _config.VmFullscreen ??= [];
+        if (on == _config.ConsoleFullscreen)
+            _config.VmFullscreen.Remove(VmNoteKey(vm.VmId));
+        else
+            _config.VmFullscreen[VmNoteKey(vm.VmId)] = on;
+        SaveConfig();
+    }
+
+    // The inspector's console rows: monitor, full screen, and the display memory for the
+    // monitor this VM opens on (its own choice, else the app's, else the main one)
+    private void ShowConsoleChoices(int vmid)
+    {
+        MonitorText.Text = MonitorChoiceText(vmid);
+        FullscreenBox.IsChecked = VmFullscreen(vmid);
+        var monitors = Monitors();
+        if (monitors.Count == 0)
+        {
+            MemoryHint.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var number = VmMonitor(vmid) ?? _config.ConsoleMonitor;
+        var m = monitors[number >= 1 && number <= monitors.Count ? number - 1 : 0];
+        MemoryHint.Text = $"Display memory for {m.Width}×{m.Height}: {ConsoleDisplay.DisplayMemoryMb(m.Width, m.Height)} MB " +
+            "(Proxmox → Hardware → Display)";
+        MemoryHint.Visibility = Visibility.Visible;
     }
 
     // Just before the viewer starts: put the monitor choice where remote-viewer reads it
     private async Task PrepareConsoleDisplayAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm)
     {
+        var key = $"{cluster.Name}:{vm.VmId}";
         var appMonitor = _config.ConsoleMonitor;
-        var monitor = VmMonitor(vm.VmId) ?? appMonitor;
+        var monitor = VmMonitor(vm.VmId, key) ?? appMonitor;
         string? uuid = null;
         if (monitor > 0)
         {
@@ -1719,6 +1761,8 @@ public partial class MainWindow : Window
         try
         {
             ConsoleDisplay.Apply(appMonitor, monitor, uuid);
+            if (monitor > 0 && VmFullscreen(vm.VmId, key))
+                MonitorOutline.Show(monitor, Monitors(refresh: true));
             DebugLogger.Log($"[SPICE] Monitor: app {(appMonitor > 0 ? appMonitor : "automatic")}, this VM " +
                 $"{(monitor > 0 ? monitor : "automatic")}, uuid {uuid ?? "unknown"}");
         }

@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace ProxmoxSpiceManager.Services;
 
-public record MonitorInfo(int Width, int Height, bool Primary);
+// Device: the display's name (\\.\DISPLAY1), to find where it is on the desktop (MonitorOutline)
+public record MonitorInfo(int Width, int Height, bool Primary, string Device = "");
 
 // Console display: full-screen monitor, opening full screen, display memory.
 // remote-viewer picks the full-screen monitor from its own settings file, never from the .vv:
@@ -34,7 +35,7 @@ public static partial class ConsoleDisplay
                     var mode = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
                     if (EnumDisplaySettings(device.DeviceName, CurrentSettings, ref mode))
                         monitors.Add(new MonitorInfo(mode.dmPelsWidth, mode.dmPelsHeight,
-                            (device.StateFlags & PrimaryDevice) != 0));
+                            (device.StateFlags & PrimaryDevice) != 0, device.DeviceName));
                 }
                 device = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
             }

@@ -40,7 +40,7 @@
 
             <CheckBox x:Name="FullscreenBox" Content="Open consoles full screen" Foreground="{DynamicResource ThemeText}"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,16"
-                       Text="The monitor choice applies in full screen. Shift+F11 switches in and out."/>
+                       Text="For every VM; a VM can have its own choice in its details. The monitor choice applies in full screen. Shift+F11 switches in and out."/>
 
             <TextBlock Text="DISPLAY MEMORY GUIDE" Style="{StaticResource FieldLabel}"/>
             <TextBlock Foreground="{DynamicResource ThemeText}" TextWrapping="Wrap"

@@ -54,6 +54,11 @@ public class AppConfig
     [JsonPropertyName("vm_monitors")]
     public Dictionary<string, int>? VmMonitors { get; set; }
 
+    // A VM's own "open full screen", keyed like VmNotes; missing = the app's (ConsoleFullscreen)
+    [JsonPropertyName("vm_fullscreen")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, bool>? VmFullscreen { get; set; }
+
     [JsonPropertyName("debug_logging")]
     public bool DebugLogging { get; set; }
 }

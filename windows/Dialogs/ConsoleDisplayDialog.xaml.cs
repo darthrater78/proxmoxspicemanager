@@ -9,10 +9,12 @@ public partial class ConsoleDisplayDialog : Window
 {
     public int Monitor { get; private set; }
     public bool Fullscreen { get; private set; }
+    readonly IReadOnlyList<MonitorInfo> _monitors;
 
     public ConsoleDisplayDialog(int monitor, bool fullscreen, IReadOnlyList<MonitorInfo> monitors)
     {
         InitializeComponent();
+        _monitors = monitors;
         Monitor = monitor;
         Fullscreen = fullscreen;
         FullscreenBox.IsChecked = fullscreen;
@@ -47,6 +49,8 @@ public partial class ConsoleDisplayDialog : Window
             Tag = value,
         };
         radio.SetResourceReference(ForegroundProperty, "ThemeText");
+        if (value > 0)
+            radio.Checked += (_, _) => MonitorOutline.Show(value, _monitors);
         MonitorChoices.Children.Add(radio);
     }
 

@@ -651,7 +651,7 @@
 
                                 <Grid x:Name="InspectorDetails" Margin="0,18,0,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
                                     <TextBlock Grid.Row="0" Text="VM ID" Foreground="{DynamicResource ThemeSubtext0}" Margin="0,0,0,7"/>
                                     <TextBlock Grid.Row="0" Grid.Column="1" x:Name="DetailId" Foreground="{DynamicResource ThemeText}"/>
                                     <TextBlock Grid.Row="1" Text="Address" Foreground="{DynamicResource ThemeSubtext0}" Margin="0,0,0,7"/>
@@ -689,6 +689,15 @@
                                             <TextBlock x:Name="MonitorText" TextTrimming="CharacterEllipsis"/>
                                         </DockPanel>
                                     </Button>
+                                    <!-- This VM's full screen (the app's unless set here), what the monitor needs, and display memory -->
+                                    <StackPanel Grid.Row="7" Grid.Column="1" Margin="0,6,0,0">
+                                        <CheckBox x:Name="FullscreenBox" Content="Open full screen" Foreground="{DynamicResource ThemeText}"
+                                                  Click="OnInspectorFullscreen" ToolTip="For this VM. The default for every VM is in Settings → Console display."/>
+                                        <TextBlock Text="The monitor choice applies in full screen. Shift+F11 switches in and out."
+                                                   Foreground="{DynamicResource ThemeSubtext0}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="MemoryHint" Foreground="{DynamicResource ThemeSubtext0}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   ToolTip="Proxmox → the VM → Hardware → Display → Memory (MiB). More guidance in Settings → Console display."/>
+                                    </StackPanel>
                                 </Grid>
 
                                 <TextBlock Text="Actions" Style="{StaticResource SectionLabel}" Margin="0,22,0,8"/>

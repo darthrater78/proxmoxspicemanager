@@ -546,7 +546,8 @@ def virt_viewer_settings_path() -> Path:
 
 def list_monitors() -> list[Json]:
     """This PC's monitors in the order GTK, and so remote-viewer, numbers them (RandR's order,
-    as `xrandr --listmonitors` prints it): [{"width", "height", "primary"}]; [] if unknown."""
+    as `xrandr --listmonitors` prints it): [{"width", "height", "primary", "x", "y"}]; [] if
+    unknown. x, y: the monitor's top-left corner on the desktop."""
     xrandr = shutil.which("xrandr")
     if not xrandr:
         return []
@@ -557,10 +558,11 @@ def list_monitors() -> list[Json]:
         return []
     monitors = []
     for line in out.splitlines():
-        m = re.match(r"\s*\d+:\s+(\S+)\s+(\d+)/\d+x(\d+)/\d+", line)
+        m = re.match(r"\s*\d+:\s+(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", line)
         if m:
             monitors.append({"width": int(m.group(2)), "height": int(m.group(3)),
-                             "primary": "*" in m.group(1)})
+                             "primary": "*" in m.group(1),
+                             "x": int(m.group(4)), "y": int(m.group(5))})
     return monitors
 
 
@@ -570,6 +572,58 @@ def monitor_label(number: int, monitors: list[Json]) -> str:
         main = " · main" if mon["primary"] else ""
         return f"Monitor {number} · {mon['width']}×{mon['height']}{main}"
     return f"Monitor {number}"
+
+
+_outline: list[tk.Toplevel] = []
+
+
+def show_monitor_outline(root: tk.Misc, number: int, monitors: list[Json]) -> None:
+    """A frame in the accent colour around one monitor for two seconds, with its number in the
+    middle, like the border around a shared screen: shows which screen "Monitor N" is when it
+    is picked and when a console opens there. Same as Services/MonitorOutline.cs."""
+    for win in _outline:
+        win.destroy()
+    _outline.clear()
+    if not 1 <= number <= len(monitors) or "x" not in monitors[number - 1]:
+        return
+    mon = monitors[number - 1]
+    x, y, w, h, t = mon["x"], mon["y"], mon["width"], mon["height"], 6
+    app = root.nametowidget(".")  # not a dialog's: closing the dialog would cut it short
+
+    def window() -> tk.Toplevel:
+        win = tk.Toplevel(app, bg=C["accent"])
+        win.withdraw()  # placed first, so it never shows anywhere else
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.bind("<Button-1>", lambda e: close())  # Tk can't pass clicks through: one closes it
+        _outline.append(win)
+        return win
+
+    for gw, gh, gx, gy in ((w, t, x, y), (w, t, x, y + h - t), (t, h, x, y), (t, h, x + w - t, y)):
+        strip = window()
+        strip.geometry(f"{gw}x{gh}+{gx}+{gy}")
+        strip.deiconify()
+    badge = window()
+    tk.Label(badge, text=f"Monitor {number}", bg=C["accent"], fg=C["on_accent"],
+             font=(FONT, 28, "bold"), padx=28, pady=14).pack()
+    badge.update_idletasks()
+    bw, bh = badge.winfo_reqwidth(), badge.winfo_reqheight()
+    badge.geometry(f"+{x + (w - bw) // 2}+{y + (h - bh) // 2}")
+    badge.deiconify()
+    shown = list(_outline)
+
+    def close() -> None:
+        if _outline == shown:
+            for win in shown:
+                win.destroy()
+            _outline.clear()
+    app.after(2000, close)
+
+
+def vm_fullscreen_choice(config: Json, key: str) -> bool:
+    """A VM's full screen: its own choice ("cluster:vmid" in vm_fullscreen), else the app's."""
+    own = (config.get("vm_fullscreen") or {}).get(key)
+    return own if isinstance(own, bool) else bool(config.get("console_fullscreen"))
 
 
 DISPLAY_MEMORY_STEPS = (16, 32, 64, 128, 256, 512)
@@ -1000,7 +1054,8 @@ class ConsoleDisplayDialog(tk.Toplevel):
                        value=0, **radio).pack(fill="x")
         for n in range(1, (len(monitors) or 4) + 1):
             tk.Radiobutton(main, text=monitor_label(n, monitors), variable=self.monitor_var,
-                           value=n, **radio).pack(fill="x")
+                           value=n, command=lambda n=n: show_monitor_outline(self, n, monitors),
+                           **radio).pack(fill="x")
         tk.Label(main, text="Numbered the way the viewer counts them. If a console opens on the "
                             "wrong screen, choose another number. A VM can have its own choice "
                             "under Monitor in its details.", **note).pack(fill="x", pady=(4, 12))
@@ -1008,8 +1063,9 @@ class ConsoleDisplayDialog(tk.Toplevel):
         self.fullscreen_var = tk.BooleanVar(value=bool(config.get("console_fullscreen")))
         tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
                        **radio).pack(fill="x")
-        tk.Label(main, text="The monitor choice applies in full screen. Shift+F11 switches "
-                            "in and out.", **note).pack(fill="x", pady=(2, 16))
+        tk.Label(main, text="For every VM; a VM can have its own choice in its details. The "
+                            "monitor choice applies in full screen. Shift+F11 switches in and "
+                            "out.", **note).pack(fill="x", pady=(2, 16))
 
         tk.Label(main, text="DISPLAY MEMORY GUIDE", **lbl).pack(fill="x", pady=(0, 4))
         tk.Label(main, text="If a console doesn't fill the screen or won't resize, the VM may "
@@ -2939,6 +2995,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for widget in (monitor, self._monitor_value, arrow):
             widget.bind("<Button-1>", lambda e: self._open_monitor_menu())
         self._monitor_box = monitor
+        self._build_console_rows(details, bg)
 
         tk.Label(body, text="Actions", bg=bg, fg=C["subtext0"], font=(FONT, 9),
                  anchor="w").pack(fill="x", pady=(20, 6))
@@ -3006,7 +3063,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             self._details.pack(fill="x", pady=(16, 0), after=self._console_btn)
             self.notes_var.set(single["note"])
             self._notes_vm = single
-            self._monitor_value.config(text=self._monitor_text(single["vmid"]))
+            self._show_console_choices(single["vmid"])
         else:
             self._insp_caption.config(text="Selection")
             self._insp_name.config(text=f"{len(vms)} VMs")
@@ -3055,6 +3112,65 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             monitors[key] = number
         self._save_config()
         self._update_inspector()
+        shown = int(self.config_data.get("console_monitor") or 0) if number is None else number
+        if shown > 0:
+            show_monitor_outline(self, shown, self._monitors())
+
+    def _build_console_rows(self, details, bg):
+        """Inspector, under Monitor: this VM's full screen (the app's unless set here), what the
+        monitor needs, and the display memory for the monitor it opens on."""
+        console = tk.Frame(details, bg=bg)
+        console.grid(row=7, column=1, sticky="ew", padx=(12, 0), pady=(6, 0))
+        self._fullscreen_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(console, text="Open full screen", variable=self._fullscreen_var,
+                       command=self._toggle_fullscreen, bg=bg, fg=C["text"],
+                       selectcolor=C["surface0"], activebackground=bg, activeforeground=C["text"],
+                       font=(FONT, 10), anchor="w", padx=0, bd=0,
+                       highlightthickness=0).pack(fill="x")
+        hint = {"bg": bg, "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w",
+                "justify": "left", "wraplength": 170}
+        tk.Label(console, text="The monitor choice applies in full screen. Shift+F11 switches "
+                               "in and out.", **hint).pack(fill="x", pady=(2, 0))
+        self._memory_hint = tk.Label(console, **hint)
+        self._memory_hint.pack(fill="x", pady=(6, 0))
+
+    def _vm_fullscreen(self, vmid, key=None) -> bool:
+        """This VM's full screen: its own choice, else the app's (Settings → Console display).
+        key: its "cluster:vmid" when that isn't the selected cluster (a launch in progress)."""
+        return vm_fullscreen_choice(self.config_data, key or self._vm_note_key(vmid))
+
+    def _toggle_fullscreen(self):
+        """The inspector's full-screen box: kept for this VM only while it differs from the app's."""
+        vm = getattr(self, "_notes_vm", None)
+        if vm is None:
+            return
+        own = self.config_data.get("vm_fullscreen") or {}
+        self.config_data["vm_fullscreen"] = own
+        key = self._vm_note_key(vm["vmid"])
+        on = self._fullscreen_var.get()
+        if on == bool(self.config_data.get("console_fullscreen")):
+            own.pop(key, None)
+        else:
+            own[key] = on
+        self._save_config()
+
+    def _show_console_choices(self, vmid):
+        """The inspector's console rows: monitor, full screen, and the display memory for the
+        monitor this VM opens on (its own choice, else the app's, else the main one)."""
+        self._monitor_value.config(text=self._monitor_text(vmid))
+        self._fullscreen_var.set(self._vm_fullscreen(vmid))
+        monitors = self._monitors()
+        if not monitors:
+            self._memory_hint.pack_forget()
+            return
+        own = self._vm_monitor(vmid)
+        number = int(self.config_data.get("console_monitor") or 0) if own is None else own
+        main = next((m for m in monitors if m["primary"]), monitors[0])
+        mon = monitors[number - 1] if 1 <= number <= len(monitors) else main
+        mb = display_memory_mb(mon["width"], mon["height"])
+        self._memory_hint.config(text=f"Display memory for {mon['width']}×{mon['height']}: {mb} MB "
+                                      "(Proxmox → Hardware → Display)")
+        self._memory_hint.pack(fill="x", pady=(6, 0))
 
     def _open_console_display(self):
         dlg = ConsoleDisplayDialog(self, self.config_data, self._monitors(refresh=True))
@@ -3924,7 +4040,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self._prepare_console_display(cluster, auth, vm)
         vv_path = None
         try:
-            vv_path = write_vv_file(spice_data, bool(self.config_data.get("console_fullscreen")))
+            key = f"{cluster.get('name', '')}:{vm['vmid']}"  # not the selected one: it may change
+            vv_path = write_vv_file(spice_data, self._vm_fullscreen(vm["vmid"], key))
             self._platform_set_vv_permissions(vv_path)
             self._platform_launch_viewer(viewer, vv_path)
 
@@ -3944,16 +4061,18 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                 "Launch Error", err, parent=self
             ))
 
-    def _vm_monitor(self, vmid) -> int | None:
-        """This VM's own full-screen monitor (0 = Automatic), or None to use the app's."""
-        value = self.config_data.get("vm_monitors", {}).get(self._vm_note_key(vmid))
+    def _vm_monitor(self, vmid, key=None) -> int | None:
+        """This VM's own full-screen monitor (0 = Automatic), or None to use the app's.
+        key: its "cluster:vmid" when that isn't the selected cluster (a launch in progress)."""
+        value = self.config_data.get("vm_monitors", {}).get(key or self._vm_note_key(vmid))
         return value if isinstance(value, int) and value >= 0 else None
 
     def _prepare_console_display(self, cluster, auth, vm):
         """Worker thread, just before the viewer starts: put the monitor choice where
         remote-viewer reads it (see apply_console_monitor)."""
+        key = f"{cluster.get('name', '')}:{vm['vmid']}"
         app_monitor = int(self.config_data.get("console_monitor") or 0)
-        own = self._vm_monitor(vm["vmid"])
+        own = self._vm_monitor(vm["vmid"], key)
         monitor = app_monitor if own is None else own
         uuid = None
         if monitor > 0:
@@ -3962,6 +4081,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             uuid = vm_uuid(conf.get("data") or {})
         try:
             apply_console_monitor(app_monitor, monitor, uuid)
+            if monitor > 0 and self._vm_fullscreen(vm["vmid"], key):
+                monitors = list_monitors()
+                self._post(lambda: show_monitor_outline(self, monitor, monitors))
             DebugLogger.log(f"[SPICE] Monitor: app {app_monitor or 'automatic'}, this VM "
                             f"{monitor or 'automatic'}, uuid {uuid or 'unknown'}")
         except OSError as e:
@@ -4943,7 +5065,7 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
     except OSError:
         pass  # the console still opens, on the monitor remote-viewer picks
     # The viewer outlives this process; it deletes the .vv file once read
-    subprocess.Popen([viewer, write_vv_file(spice["data"], bool(config.get("console_fullscreen")))],
+    subprocess.Popen([viewer, write_vv_file(spice["data"], vm_fullscreen_choice(config, key))],
                      start_new_session=True)
 
 
