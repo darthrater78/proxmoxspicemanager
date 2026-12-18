@@ -1,7 +1,7 @@
 <Window x:Class="ProxmoxSpiceManager.Dialogs.ClusterDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Add Cluster" Height="520" Width="500"
+        Title="Add Cluster" Height="560" Width="500"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Background="{DynamicResource ThemeBase}">
 
@@ -41,7 +41,7 @@
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Bottom"
                     HorizontalAlignment="Right" Margin="24,0,24,20">
             <Button Content="  Save  " IsDefault="True" Click="OnSave"
-                    Background="{DynamicResource ThemeBlue}" Foreground="{DynamicResource ThemeCrust}"
+                    Background="{DynamicResource ThemeBlue}" Foreground="{DynamicResource ThemeOnBlue}"
                     FontWeight="Bold" Padding="18,6" BorderThickness="0" Cursor="Hand"/>
             <Button Content="Cancel" IsCancel="True" Click="OnCancel" Margin="8,0,0,0"
                     Background="{DynamicResource ThemeSurface1}" Foreground="{DynamicResource ThemeText}"
@@ -90,6 +90,16 @@
                     <TextBlock Text="USERNAME" Style="{StaticResource FieldLabel}"/>
                     <TextBox x:Name="UsernameBox" Style="{StaticResource FieldInput}" Text="root@pam"/>
                 </StackPanel>
+
+                <TextBlock Text="CONSOLE CONNECTS THROUGH" Style="{StaticResource FieldLabel}" Margin="0,4,0,4"/>
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="ConsoleHostRadio" Content="The host address above" GroupName="Console"
+                                 IsChecked="True" Foreground="{DynamicResource ThemeText}" Margin="0,0,20,0"/>
+                    <RadioButton x:Name="ConsoleProxmoxRadio" Content="Proxmox's node name" GroupName="Console"
+                                 Foreground="{DynamicResource ThemeText}"/>
+                </StackPanel>
+                <TextBlock Text="The node name only works if this PC can find it in DNS."
+                           Foreground="{DynamicResource ThemeSubtext0}" FontSize="11" Margin="0,4,0,0"/>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

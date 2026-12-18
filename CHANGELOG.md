@@ -1,14 +1,43 @@
 # Changelog
 
 All notable changes to this project are documented here. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-[Semantic Versioning](https://semver.org/).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are release dates,
+`YYYY.MM.DD`, with `-2`, `-3` for further releases on the same day (semantic
+versioning up to 3.0.0).
 
 From 3.0.0 on, the Windows app and the Linux script share one version number
 and ship in the same GitHub release. A change made on one platform is carried
 to the other where the platforms allow it.
 
 ## [Unreleased]
+
+## [2026.12.08] - 2026-12-08
+
+### Changed
+
+- **Versions are now release dates** (this one is 2026.12.08), for both apps, instead of 3.x numbers. The release after 3.0.0.
+- **Current screenshots** in the README and setup guide: Console display, Snapshots and Edit Cluster with a pinned certificate are new, for both apps; the main window shows a VM's Proxmox notes and its console monitor; the example VMs run current Fedora and Ubuntu releases.
+
+### Added
+
+- **Console connects through**, a new choice per cluster, both apps (Edit cluster): the address from the cluster's Host URL (the default), or Proxmox's own node name. Before, the apps always let Proxmox choose, which hands the viewer the node's hostname: from a PC that can't look that name up, every console failed with remote-viewer's "Unable to connect to the graphic server".
+- **The console address is checked before the viewer opens.** If this PC can't find the name or reach port 3128, the app shows the address Proxmox gave, what went wrong (not in DNS, refused, no answer), what to fix, and buttons to switch to the other choice, try anyway or cancel. The `--connect` launchers on Linux do the same.
+- **Settings → Console display**, both apps: choose the monitor consoles go full screen on (each listed with its resolution, numbered as the viewer counts them), and whether they open full screen. A VM can have its own monitor and its own full-screen choice, under **Monitor** in its details, which also shows the display memory the VM needs for that monitor. The choice is written into remote-viewer's own settings just before each console opens, because remote-viewer reads the monitor only from there, and overwrites it with the last screen used whenever a full-screen console closes.
+- **Monitor outline**, both apps: picking a monitor, and opening a console full screen on a chosen one, draws a frame in the accent colour around that screen for two seconds with its number in the middle, like the border around a shared screen, so you can see which screen "Monitor 3" is.
+- **Display memory guide** in the same dialog: the Proxmox display memory a VM needs to reach each of this PC's monitors, and common resolutions from Full HD to 5K ultra-wide, with where to set it. Too little memory is why a console shows bars or won't resize on a large or ultra-wide screen.
+
+### Fixed
+
+- Easier-to-read text in every theme, both apps: "Stopped", grey labels and detail lines, status colours and Force stop now reach 4.5:1 contrast against the panels they sit on. The light theme (Catppuccin Latte) gained the most: its green "Running" and grey labels were well under. Colours that already passed are unchanged.
+- Readable text on coloured buttons in every theme, both apps: dialog buttons (Save, Connect, Add, Roll back, Create snapshot, Delete) used the theme's darkest colour for their text, which is light in Catppuccin Latte, so they read at about 2:1 there. They now use near-black or white, whichever reads on the button. Nord's red accent is a shade darker so its white text reads.
+- Linux: the Snapshots dialog's Date column no longer cuts off the seconds; it is sized to the system font.
+- **The debug log turns off when the app closes**, both apps. It used to stay on, and keep writing, every time the app started until it was turned off again.
+- **Clear debug log** and **Open log folder**, new Settings entries in both apps. Clear deletes the log and its older copy (a log that is on starts again, empty); Open log folder shows the folder the log is in.
+
+### Security
+
+- Releases are published from a GitHub `release` environment that only version tags (`v*`) can deploy from, on top of the existing checks that the tag is on the default branch and CI passed on it.
+- Windows: moved from .NET 8, which stopped getting security updates on 2026-11-10, to .NET 10 (supported until November 2028). The Windows exe still needs nothing installed: the runtime ships inside it.
 
 ## [3.0.0] - 2026-09-29
 

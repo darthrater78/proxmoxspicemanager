@@ -50,14 +50,27 @@ public static class DebugLogger
         }
     }
 
+    static string PrevLogPath => Path.Combine(LogDir, "debug.prev.log");
+
+    public static bool HasLog => File.Exists(LogFilePath) || File.Exists(PrevLogPath);
+
+    // Delete the log and its rotated copy; a log that is on starts again, empty
+    public static void Clear()
+    {
+        var wasOn = Enabled;
+        SetEnabled(false);
+        File.Delete(LogFilePath);
+        File.Delete(PrevLogPath);
+        SetEnabled(wasOn);
+    }
+
     private static void RotateIfNeeded()
     {
         try
         {
             if (!File.Exists(LogFilePath)) return;
             if (new FileInfo(LogFilePath).Length < MaxLogSize) return;
-            var prev = Path.Combine(LogDir, "debug.prev.log");
-            File.Copy(LogFilePath, prev, overwrite: true);
+            File.Copy(LogFilePath, PrevLogPath, overwrite: true);
             File.Delete(LogFilePath);
         }
         catch { }

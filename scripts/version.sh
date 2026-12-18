@@ -23,8 +23,9 @@ for where in "${!found[@]}"; do
   fi
 done
 
-if ! printf '%s\n' "$expected" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-  echo "version.sh: '$expected' is not MAJOR.MINOR.PATCH" >&2
+# Date versions: YYYY.MM.DD, then -2, -3 for more releases that day (CHANGELOG.md)
+if ! printf '%s\n' "$expected" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-[0-9]+)?$'; then
+  echo "version.sh: '$expected' is not a date version (YYYY.MM.DD or YYYY.MM.DD-N)" >&2
   status=1
 fi
 
