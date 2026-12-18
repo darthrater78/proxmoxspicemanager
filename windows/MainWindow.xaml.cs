@@ -1359,6 +1359,8 @@ public partial class MainWindow : Window
             null,
             new(DebugLogger.Enabled ? "Debug log: on" : "Debug log: off", ToggleDebugLog),
             new("Open debug log", OpenLogFile, DebugLogger.Enabled),
+            new("Open log folder", OpenLogFolder),
+            new("Clear debug log", ClearLogFile, DebugLogger.HasLog),
             new("Check prerequisites", CheckPrereqs),
             new("Create Start Menu shortcut", CreateShortcut),
         ]);
@@ -1541,11 +1543,33 @@ public partial class MainWindow : Window
     {
         bool newState = !DebugLogger.Enabled;
         DebugLogger.SetEnabled(newState);
-        _config.DebugLogging = newState;
-        SaveConfig();
         StatusLabel.Text = newState
             ? $"Debug logging enabled — {DebugLogger.LogFilePath}"
             : "Debug logging disabled";
+    }
+
+    // Explorer opens the folder, with the log selected when there is one
+    private void OpenLogFolder()
+    {
+        var path = DebugLogger.LogFilePath;
+        var folder = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(folder);
+        var explorer = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
+        explorer.ArgumentList.Add(File.Exists(path) ? $"/select,{path}" : folder);
+        Process.Start(explorer);
+    }
+
+    private void ClearLogFile()
+    {
+        try
+        {
+            DebugLogger.Clear();
+            StatusLabel.Text = "Debug log cleared";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusLabel.Text = $"Couldn't clear the debug log: {ex.Message}";
+        }
     }
 
     private void OpenLogFile()
@@ -1765,6 +1789,16 @@ public partial class MainWindow : Window
                 MonitorOutline.Show(monitor, Monitors(refresh: true));
             DebugLogger.Log($"[SPICE] Monitor: app {(appMonitor > 0 ? appMonitor : "automatic")}, this VM " +
                 $"{(monitor > 0 ? monitor : "automatic")}, uuid {uuid ?? "unknown"}");
+            if (DebugLogger.Enabled)
+            {
+                var found = Monitors(refresh: true).Select((m, i) =>
+                    $"{i + 1}={m.Device} {m.Width}x{m.Height}{(m.Primary ? " main" : "")}");
+                DebugLogger.Log($"[SPICE] Monitors found: {string.Join(", ", found)}");
+                DebugLogger.Log($"[SPICE] {ConsoleDisplay.SettingsPath}: " +
+                    (File.Exists(ConsoleDisplay.SettingsPath)
+                        ? string.Join(" | ", File.ReadAllLines(ConsoleDisplay.SettingsPath).Where(l => l.Trim().Length > 0))
+                        : "missing"));
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

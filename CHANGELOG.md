@@ -31,6 +31,8 @@ to the other where the platforms allow it.
 - Easier-to-read text in every theme, both apps: "Stopped", grey labels and detail lines, status colours and Force stop now reach 4.5:1 contrast against the panels they sit on. The light theme (Catppuccin Latte) gained the most: its green "Running" and grey labels were well under. Colours that already passed are unchanged.
 - Readable text on coloured buttons in every theme, both apps: dialog buttons (Save, Connect, Add, Roll back, Create snapshot, Delete) used the theme's darkest colour for their text, which is light in Catppuccin Latte, so they read at about 2:1 there. They now use near-black or white, whichever reads on the button. Nord's red accent is a shade darker so its white text reads.
 - Linux: the Snapshots dialog's Date column no longer cuts off the seconds; it is sized to the system font.
+- **The debug log turns off when the app closes**, both apps. It used to stay on, and keep writing, every time the app started until it was turned off again.
+- **Clear debug log** and **Open log folder**, new Settings entries in both apps. Clear deletes the log and its older copy (a log that is on starts again, empty); Open log folder shows the folder the log is in.
 
 ### Security
 

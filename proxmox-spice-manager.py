@@ -95,6 +95,19 @@ class DebugLogger:
     def log_file_path(cls) -> str:
         return str(cls._LOG_FILE)
 
+    @classmethod
+    def has_log(cls) -> bool:
+        return any(p.exists() for p in (cls._LOG_FILE, cls._LOG_FILE.with_name("debug.log.1")))
+
+    @classmethod
+    def clear(cls):
+        """Delete the log and its rotated copy; a log that is on starts again, empty."""
+        was_on = cls.enabled
+        cls.set_enabled(False)
+        for path in (cls._LOG_FILE, cls._LOG_FILE.with_name("debug.log.1")):
+            path.unlink(missing_ok=True)
+        cls.set_enabled(was_on)
+
 
 # ─── Single-Instance Lock ────────────────────────────────────────────────────
 _lock_fd = None
@@ -2329,8 +2342,10 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self._closing = False
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        if self.config_data.get("debug_logging", False):
-            DebugLogger.set_enabled(True)
+        # The debug log is for this run only: it starts off, and nothing saves it on.
+        # Drop the on-switch older versions saved
+        if self.config_data.pop("debug_logging", None) is not None:
+            self._save_config()
 
         apply_theme(self.config_data.get("theme", DEFAULT_THEME),
                     self.config_data.get("accent", DEFAULT_ACCENT))
@@ -2422,13 +2437,24 @@ class ProxmoxSpiceManagerBase(tk.Tk):
     def _toggle_debug_log(self):
         new_state = not DebugLogger.enabled
         DebugLogger.set_enabled(new_state)
-        self.config_data["debug_logging"] = new_state
-        self._save_config()
         self.status_label.config(
             text=f"Debug logging on — {DebugLogger.log_file_path()}" if new_state
             else "Debug logging off",
             fg=C["subtext0"],
         )
+
+    def _clear_debug_log(self):
+        try:
+            DebugLogger.clear()
+            text, fg = "Debug log cleared", C["subtext0"]
+        except OSError as e:
+            text, fg = f"Couldn't clear the debug log: {e.strerror or e}", C["red"]
+        self.status_label.config(text=text, fg=fg)
+
+    def _open_log_folder(self):
+        folder = os.path.dirname(DebugLogger.log_file_path())
+        os.makedirs(folder, exist_ok=True)
+        subprocess.Popen(["xdg-open", folder])
 
     def _open_debug_log(self):
         path = DebugLogger.log_file_path()
@@ -3119,16 +3145,18 @@ class ProxmoxSpiceManagerBase(tk.Tk):
     def _build_console_rows(self, details, bg):
         """Inspector, under Monitor: this VM's full screen (the app's unless set here), what the
         monitor needs, and the display memory for the monitor it opens on."""
-        console = tk.Frame(details, bg=bg)
-        console.grid(row=7, column=1, sticky="ew", padx=(12, 0), pady=(6, 0))
         self._fullscreen_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(console, text="Open full screen", variable=self._fullscreen_var,
+        tk.Checkbutton(details, text="Open full screen", variable=self._fullscreen_var,
                        command=self._toggle_fullscreen, bg=bg, fg=C["text"],
                        selectcolor=C["surface0"], activebackground=bg, activeforeground=C["text"],
                        font=(FONT, 10), anchor="w", padx=0, bd=0,
-                       highlightthickness=0).pack(fill="x")
+                       highlightthickness=0).grid(row=7, column=1, sticky="ew", padx=(12, 0),
+                                                  pady=(6, 0))
+        # The notes take the panel's whole width, so they wrap less
+        console = tk.Frame(details, bg=bg)
+        console.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(2, 0))
         hint = {"bg": bg, "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w",
-                "justify": "left", "wraplength": 170}
+                "justify": "left", "wraplength": 250}
         tk.Label(console, text="The monitor choice applies in full screen. Shift+F11 switches "
                                "in and out.", **hint).pack(fill="x", pady=(2, 0))
         self._memory_hint = tk.Label(console, **hint)
@@ -3308,6 +3336,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             ("Debug log: on" if DebugLogger.enabled else "Debug log: off",
              self._toggle_debug_log),
             ("Open debug log", self._open_debug_log, DebugLogger.enabled),
+            ("Open log folder", self._open_log_folder),
+            ("Clear debug log", self._clear_debug_log, DebugLogger.has_log()),
             ("Check prerequisites", self._recheck_prereqs),
         ]
         entries += self._platform_menu_entries()
@@ -4086,6 +4116,12 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                 self._post(lambda: show_monitor_outline(self, monitor, monitors))
             DebugLogger.log(f"[SPICE] Monitor: app {app_monitor or 'automatic'}, this VM "
                             f"{monitor or 'automatic'}, uuid {uuid or 'unknown'}")
+            if DebugLogger.enabled:
+                found = ", ".join(
+                    f"{n}={m['width']}x{m['height']}+{m.get('x', 0)}+{m.get('y', 0)}"
+                    f"{' main' if m['primary'] else ''}"
+                    for n, m in enumerate(list_monitors(), 1))
+                DebugLogger.log(f"[SPICE] Monitors found: {found or 'none'}")
         except OSError as e:
             DebugLogger.log(f"[SPICE] Couldn't write remote-viewer's settings: {e}")
 

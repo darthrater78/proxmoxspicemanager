@@ -110,7 +110,7 @@ How the apps were built with regard to security, in statements you can check aga
   - *Passwords:* never stored. Proxmox's login ticket is kept in memory only and renewed hourly.
   - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux; in your own temp folder on Windows), and deleted by remote-viewer once read.
   - *remote-viewer's settings file:* the apps write only monitor numbers and VM UUIDs into it, nothing secret.
-  - *Debug log* (off by default): events and timings, never secrets, tickets or passwords.
+  - *Debug log* (off each time the app starts, so it never stays on after the app closes): events and timings, never secrets, tickets or passwords. *Open log folder* shows where it is; *Clear debug log* deletes it.
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
 - **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
 - **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors.

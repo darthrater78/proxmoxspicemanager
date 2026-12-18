@@ -59,8 +59,6 @@ public class AppConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, bool>? VmFullscreen { get; set; }
 
-    [JsonPropertyName("debug_logging")]
-    public bool DebugLogging { get; set; }
 }
 
 public class ClusterConfig
