@@ -13,7 +13,7 @@
         <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
             <DockPanel Margin="0,0,0,8">
                 <Button DockPanel.Dock="Right" Content="  Add  " Click="OnAdd"
-                        Background="{DynamicResource ThemeBlue}" Foreground="{DynamicResource ThemeCrust}"
+                        Background="{DynamicResource ThemeBlue}" Foreground="{DynamicResource ThemeOnBlue}"
                         FontWeight="Bold" Padding="12,4" BorderThickness="0" Cursor="Hand"
                         Margin="8,0,0,0"/>
                 <TextBox x:Name="NewOptionBox"
@@ -26,7 +26,7 @@
             </DockPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="Delete Selected" Click="OnDelete"
-                        Background="{DynamicResource ThemeRed}" Foreground="{DynamicResource ThemeCrust}"
+                        Background="{DynamicResource ThemeRed}" Foreground="{DynamicResource ThemeOnRed}"
                         Padding="12,4" BorderThickness="0" Cursor="Hand" Margin="0,0,8,0"/>
                 <Button Content="  Close  " Click="OnClose" IsCancel="True"
                         Background="{DynamicResource ThemeSurface1}" Foreground="{DynamicResource ThemeText}"

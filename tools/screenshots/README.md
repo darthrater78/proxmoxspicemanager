@@ -15,7 +15,7 @@ tools/screenshots/run.sh              # writes dist/screenshots/
 tools/screenshots/run.sh /some/dir    # or anywhere else
 ```
 
-Needs `wine`, `xvfb-run`, `dotnet` (8 or later), `python3`, `curl`, `unzip`, and
+Needs `wine`, `xvfb-run`, `dotnet` (10 or later), `python3`, `curl`, `unzip`, and
 the Liberation and DejaVu fonts (`fonts-liberation`, `fonts-dejavu-core` on
 Debian). The Linux screenshots also need Tk (`python3-tk`); without it they are
 skipped with a warning. Everything else goes in
@@ -29,7 +29,9 @@ own, and the build. A first run takes under a minute.
 |---|---|
 | `windows-main.png`, `linux-main.png` | The main window, Catppuccin Mocha, first VM selected |
 | `*-main-<theme>.png` | The same in each theme |
-| `*-state-*.png` | Multi-select, search, the Running filter, a search with no matches, the flat list sorted by address, the smallest window (1000×600, `*-state-small.png`), and (Linux) a folded node |
+| `*-state-*.png` | Multi-select, search, the Running filter, a search with no matches (`empty`), the flat list sorted by address (`ungrouped`), Proxmox notes (`proxmox-notes`), the wide window with IPv6 on (1800×760, `wide`), the smallest window (1000×600, `small`), and a folded node (`collapsed`) |
+| `*-add-cluster*.png`, `*-edit-cluster.png`, `*-password-prompt.png`, `*-console-unreachable.png`, `*-console-display.png`, `*-snapshots.png` | Dialogs: Add Cluster (token and password), Edit Cluster (with a pinned certificate), the password prompt, the unreachable console address, Console display, and Snapshots |
+| `linux-export-desktop.png`, `linux-icon-picker.png`, `linux-prereqs-fedora.png`, `linux-prereqs-debian.png` | Linux-only setup dialogs: exporting a VM launcher, the app-menu icon picker, and the first-run prerequisite check for Fedora and Debian |
 | `linux-appearance.png`, `linux-settings.png` | The Linux popups (WPF popups can't be captured, see below) |
 | `proposal-*.png` | Design prototypes from `windows/proposals/` |
 | `shots.log` | Progress and errors |

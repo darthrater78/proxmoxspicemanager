@@ -25,6 +25,7 @@ public partial class ClusterDialog : Window
             NameBox.Text = existing.Name;
             HostBox.Text = existing.Host;
             _pin = existing.TlsFingerprint;
+            ConsoleProxmoxRadio.IsChecked = existing.ConsoleViaProxmox;
 
             if (existing.AuthMethod == "password")
             {
@@ -101,6 +102,7 @@ public partial class ClusterDialog : Window
             // A pin belongs to the host it was confirmed for
             TlsFingerprint = _existing != null && host == _existing.Host ? _pin : null,
             TokenSecretEnc = _existing?.TokenSecretEnc,
+            ConsoleAddress = ConsoleProxmoxRadio.IsChecked == true ? "proxmox" : "host",
         };
 
         DialogResult = true;
