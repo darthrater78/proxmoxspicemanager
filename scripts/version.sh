@@ -24,7 +24,7 @@ for where in "${!found[@]}"; do
 done
 
 # Date versions: YYYY.MM.DD, then -2, -3 for more releases that day (CHANGELOG.md)
-if ! printf '%s\n' "$expected" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-[0-9]+)?$'; then
+if ! [[ $expected =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-[0-9]+)?$ ]]; then
   echo "version.sh: '$expected' is not a date version (YYYY.MM.DD or YYYY.MM.DD-N)" >&2
   status=1
 fi
