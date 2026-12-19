@@ -1054,14 +1054,35 @@ class ConsoleDisplayDialog(tk.Toplevel):
         tk.Frame(self, bg=C["mauve"], height=3).pack(fill="x")
         main = tk.Frame(self, bg=C["base"], padx=24, pady=20)
         main.pack(fill="both", expand=True)
-        lbl = {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w"}
-        note = {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w",
-                "justify": "left", "wraplength": 470}
-        radio = {"bg": C["base"], "fg": C["text"], "selectcolor": C["surface0"],
-                 "activebackground": C["base"], "activeforeground": C["text"],
-                 "font": (FONT, 10), "anchor": "w"}
+        self._build_monitor_choice(main, config, monitors)
+        self._build_memory_guide(main, monitors)
+        self._build_buttons(main)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+        self.wait_window()
 
-        tk.Label(main, text="FULL-SCREEN MONITOR", **lbl).pack(fill="x", pady=(0, 4))
+    # Shared text styles: section headings, grey notes under a choice, the choices themselves
+    @staticmethod
+    def _heading():
+        return {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w"}
+
+    @staticmethod
+    def _note(**override):
+        style = {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w",
+                 "justify": "left", "wraplength": 470}
+        style.update(override)
+        return style
+
+    @staticmethod
+    def _choice():
+        return {"bg": C["base"], "fg": C["text"], "selectcolor": C["surface0"],
+                "activebackground": C["base"], "activeforeground": C["text"],
+                "font": (FONT, 10), "anchor": "w"}
+
+    def _build_monitor_choice(self, main, config, monitors):
+        """The full-screen monitor radio list and the "Open consoles full screen" box."""
+        radio = self._choice()
+        tk.Label(main, text="FULL-SCREEN MONITOR", **self._heading()).pack(fill="x", pady=(0, 4))
         self.monitor_var = tk.IntVar(value=int(config.get("console_monitor") or 0))
         tk.Radiobutton(main, text="Automatic (the viewer decides)", variable=self.monitor_var,
                        value=0, **radio).pack(fill="x")
@@ -1071,20 +1092,22 @@ class ConsoleDisplayDialog(tk.Toplevel):
                            **radio).pack(fill="x")
         tk.Label(main, text="Numbered the way the viewer counts them. If a console opens on the "
                             "wrong screen, choose another number. A VM can have its own choice "
-                            "under Monitor in its details.", **note).pack(fill="x", pady=(4, 12))
+                            "under Monitor in its details.", **self._note()).pack(fill="x", pady=(4, 12))
 
         self.fullscreen_var = tk.BooleanVar(value=bool(config.get("console_fullscreen")))
         tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
                        **radio).pack(fill="x")
         tk.Label(main, text="For every VM; a VM can have its own choice in its details. The "
                             "monitor choice applies in full screen. Shift+F11 switches in and "
-                            "out.", **note).pack(fill="x", pady=(2, 16))
+                            "out.", **self._note()).pack(fill="x", pady=(2, 16))
 
-        tk.Label(main, text="DISPLAY MEMORY GUIDE", **lbl).pack(fill="x", pady=(0, 4))
+    def _build_memory_guide(self, main, monitors):
+        """The display memory each of this PC's monitors and the common resolutions need."""
+        tk.Label(main, text="DISPLAY MEMORY GUIDE", **self._heading()).pack(fill="x", pady=(0, 4))
         tk.Label(main, text="If a console doesn't fill the screen or won't resize, the VM may "
                             "have too little display memory for this resolution. Set it in "
                             "Proxmox: VM → Hardware → Display → Memory, then shut the VM down "
-                            "and start it again.", **dict(note, fg=C["text"])).pack(fill="x")
+                            "and start it again.", **self._note(fg=C["text"])).pack(fill="x")
         table = tk.Frame(main, bg=C["base"])
         table.pack(fill="x", pady=(8, 0))
         rows = [(monitor_label(i + 1, monitors), m["width"], m["height"], True)
@@ -1099,8 +1122,9 @@ class ConsoleDisplayDialog(tk.Toplevel):
                      anchor="e").grid(row=r, column=1, sticky="e", padx=(24, 0))
         tk.Label(main, text="Proxmox's default is 16 MB. Each extra guest monitor (SPICE dual, "
                             "3 or 4 monitors) needs the same again. The memory comes from the "
-                            "Proxmox host, not from the VM.", **note).pack(fill="x", pady=(8, 0))
+                            "Proxmox host, not from the VM.", **self._note()).pack(fill="x", pady=(8, 0))
 
+    def _build_buttons(self, main):
         buttons = tk.Frame(main, bg=C["base"])
         buttons.pack(fill="x", pady=(20, 0))
         HoverButton(buttons, text="Cancel", command=self.destroy, bg=C["surface1"], fg=C["text"],
@@ -1109,9 +1133,6 @@ class ConsoleDisplayDialog(tk.Toplevel):
         HoverButton(buttons, text="  Save  ", command=self._save, bg=C["blue"], fg=C["on_blue"],
                     hover_bg=C["sapphire"], hover_fg=C["on_sapphire"], relief="flat", padx=18,
                     pady=6, font=(FONT, 10, "bold")).pack(side="right")
-        self.bind("<Escape>", lambda e: self.destroy())
-        self.grab_set()
-        self.wait_window()
 
     def _save(self):
         self.result = {"console_monitor": self.monitor_var.get(),
@@ -2914,7 +2935,15 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             insp, "Force stop", self._stop_vm, icon="stop", key="Ctrl+.", fg=C["red"], pady=5,
             elide=True,
         ).pack(side="bottom", fill="x", padx=20, pady=(8, 18))
-        # Everything above Force stop scrolls when the window is too short for it
+        body = self._build_insp_scroller(insp, bg)
+        self._build_insp_header(body, bg)
+        self._build_insp_details(body, bg)
+        self._build_insp_actions(body)
+        self._bind_wheel(insp, self._insp_wheel)
+
+    def _build_insp_scroller(self, insp, bg):
+        """Everything above Force stop scrolls when the window is too short for it.
+        Returns the frame the inspector's content goes in."""
         scroll = tk.Frame(insp, bg=bg)
         scroll.pack(fill="both", expand=True, pady=(22, 0))
         canvas = tk.Canvas(scroll, bg=bg, highlightthickness=0, bd=0)
@@ -2944,7 +2973,10 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         canvas.bind("<Configure>", fit)
         body.bind("<Configure>", fit)
         self._insp_wheel = wheel
+        return body
 
+    def _build_insp_header(self, body, bg):
+        """Caption, VM name, OS · state, and the Open SPICE console button."""
         self._insp_caption = tk.Label(body, text="Selected", bg=bg, fg=C["subtext0"],
                                       font=(FONT, 9), anchor="w")
         self._insp_caption.pack(fill="x")
@@ -2966,6 +2998,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         )
         self._console_btn.pack(fill="x", pady=(16, 0))
 
+    def _build_insp_details(self, body, bg):
+        """VM ID, Address, Node, Pool, Proxmox notes, Notes, Monitor and the console rows."""
         details = tk.Frame(body, bg=bg)
         details.pack(fill="x", pady=(16, 0))
         self._details = details
@@ -2988,6 +3022,12 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self._pve_notes = tk.Label(details, bg=bg, fg=C["text"], font=(FONT, 10), anchor="w",
                                    justify="left", wraplength=170)
         self._pve_notes.grid(row=4, column=1, sticky="nw", padx=(12, 0), pady=(0, 8))
+        self._build_notes_row(details, bg)
+        self._build_monitor_row(details, bg)
+        self._build_console_rows(details, bg)
+
+    def _build_notes_row(self, details, bg):
+        """The app's own note for the VM: an entry with a ▾ menu of saved notes."""
         tk.Label(details, text="Notes", bg=bg, fg=C["subtext0"], font=(FONT, 10),
                  anchor="w").grid(row=5, column=0, sticky="w")
         notes = tk.Frame(details, bg=C["base"], highlightthickness=1,
@@ -3006,7 +3046,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self.notes_entry.bind("<Return>", self._on_notes_return)
         self.notes_entry.bind("<Escape>", self._on_notes_escape)
         self.notes_entry.bind("<FocusOut>", lambda e: self._commit_note())
-        # Full-screen monitor for this VM: the app's choice unless set here
+
+    def _build_monitor_row(self, details, bg):
+        """Full-screen monitor for this VM: the app's choice unless set here."""
         tk.Label(details, text="Monitor", bg=bg, fg=C["subtext0"], font=(FONT, 10),
                  anchor="w").grid(row=6, column=0, sticky="w", pady=(8, 0))
         monitor = tk.Frame(details, bg=C["base"], highlightthickness=1,
@@ -3021,8 +3063,10 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for widget in (monitor, self._monitor_value, arrow):
             widget.bind("<Button-1>", lambda e: self._open_monitor_menu())
         self._monitor_box = monitor
-        self._build_console_rows(details, bg)
 
+    def _build_insp_actions(self, body):
+        """Start, Shut down, Reboot, Snapshots, Roll back."""
+        bg = C["mantle"]
         tk.Label(body, text="Actions", bg=bg, fg=C["subtext0"], font=(FONT, 9),
                  anchor="w").pack(fill="x", pady=(20, 6))
         self._action_btns = {}
@@ -3036,8 +3080,6 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             btn = ActionButton(body, text, command, icon=icon, key=hint, pady=5, elide=True)
             btn.pack(fill="x", pady=(0, 5))
             self._action_btns[key] = btn
-
-        self._bind_wheel(insp, wheel)
 
     def _bind_wheel(self, widget, wheel):
         """Wheel scrolling over a widget and everything inside it."""
@@ -3068,37 +3110,45 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self._action_btns["rollback"].set_enabled(single is not None and single["snaps"] > 0)
 
         if single:
-            self._insp_caption.config(text="Selected")
-            self._insp_name.config(text=single["name"])
-            self._insp_os.config(text=os_label(single["ostype"]))
-            is_running = single["status"] == "running"
-            self._insp_state.config(text=single["status"].title() or "Unknown",
-                                    fg=C["green"] if is_running else C["overlay1"])
-            self._console_btn.set_text("Open SPICE console")
-            self._detail["vmid"].config(text=single["vmid"])
-            self._show_addresses(single)
-            pve_note = "\n".join(note_lines(single.get("pve_note", ""))[:4])
-            self._pve_notes.config(text=pve_note)
-            for widget in (self._pve_notes_label, self._pve_notes):
-                if pve_note:
-                    widget.grid()
-                else:
-                    widget.grid_remove()
-            self._detail["node"].config(text=single["node"])
-            self._detail["pool"].config(text=single["pool"] or "—")
-            self._details.pack(fill="x", pady=(16, 0), after=self._console_btn)
-            self.notes_var.set(single["note"])
-            self._notes_vm = single
-            self._show_console_choices(single["vmid"])
+            self._show_single_vm(single)
         else:
-            self._insp_caption.config(text="Selection")
-            self._insp_name.config(text=f"{len(vms)} VMs")
-            self._insp_os.config(text=f"{running} running")
-            self._insp_state.config(text=f"{len(vms) - running} stopped", fg=C["subtext0"])
-            self._console_btn.set_text("Open 1 console" if running == 1
-                                       else f"Open {running} consoles")
-            self._details.pack_forget()
-            self._notes_vm = None
+            self._show_vm_selection(vms, running)
+
+    def _show_single_vm(self, single):
+        """The inspector for one selected VM: its details, notes and console choices."""
+        self._insp_caption.config(text="Selected")
+        self._insp_name.config(text=single["name"])
+        self._insp_os.config(text=os_label(single["ostype"]))
+        is_running = single["status"] == "running"
+        self._insp_state.config(text=single["status"].title() or "Unknown",
+                                fg=C["green"] if is_running else C["overlay1"])
+        self._console_btn.set_text("Open SPICE console")
+        self._detail["vmid"].config(text=single["vmid"])
+        self._show_addresses(single)
+        pve_note = "\n".join(note_lines(single.get("pve_note", ""))[:4])
+        self._pve_notes.config(text=pve_note)
+        for widget in (self._pve_notes_label, self._pve_notes):
+            if pve_note:
+                widget.grid()
+            else:
+                widget.grid_remove()
+        self._detail["node"].config(text=single["node"])
+        self._detail["pool"].config(text=single["pool"] or "—")
+        self._details.pack(fill="x", pady=(16, 0), after=self._console_btn)
+        self.notes_var.set(single["note"])
+        self._notes_vm = single
+        self._show_console_choices(single["vmid"])
+
+    def _show_vm_selection(self, vms, running):
+        """The inspector for several selected VMs: counts only, no details."""
+        self._insp_caption.config(text="Selection")
+        self._insp_name.config(text=f"{len(vms)} VMs")
+        self._insp_os.config(text=f"{running} running")
+        self._insp_state.config(text=f"{len(vms) - running} stopped", fg=C["subtext0"])
+        self._console_btn.set_text("Open 1 console" if running == 1
+                                   else f"Open {running} consoles")
+        self._details.pack_forget()
+        self._notes_vm = None
 
     # ── Console display ──────────────────────────────────────────────────────
     def _monitors(self, refresh=False):

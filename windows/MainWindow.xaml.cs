@@ -996,38 +996,46 @@ public partial class MainWindow : Window
         OpenConsoleBtn.IsEnabled = running > 0;
 
         if (single != null)
-        {
-            InspectorCaption.Text = "Selected";
-            InspectorName.Text = single.Name;
-            InspectorOs.Text = single.OsLabel;
-            InspectorSep.Text = " · ";
-            InspectorState.Text = single.StatusText;
-            // A resource reference, so it follows theme changes
-            InspectorState.SetResourceReference(TextElement.ForegroundProperty, single.IsRunning ? "ThemeGreen" : "ThemeOverlay1");
-            OpenConsoleText.Text = "Open SPICE console";
-            DetailId.Text = single.VmId.ToString();
-            ShowAddresses(single);
-            var pveNotes = string.Join("\n", single.ProxmoxNoteLines.Take(4));
-            DetailPveNotes.Text = pveNotes;
-            DetailPveNotes.Visibility = DetailPveNotesLabel.Visibility =
-                pveNotes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            DetailNode.Text = single.Node;
-            DetailPool.Text = single.PoolOrDash;
-            NotesBox.Text = single.Notes;
-            NotesBox.Tag = single;
-            ShowConsoleChoices(single.VmId);
-        }
+            ShowSingleVm(single);
         else
-        {
-            InspectorCaption.Text = "Selection";
-            InspectorName.Text = $"{vms.Count} VMs";
-            InspectorOs.Text = $"{running} running";
-            InspectorSep.Text = " · ";
-            InspectorState.Text = $"{vms.Count - running} stopped";
-            InspectorState.SetResourceReference(TextElement.ForegroundProperty, "ThemeSubtext0");
-            OpenConsoleText.Text = running == 1 ? "Open 1 console" : $"Open {running} consoles";
-            NotesBox.Tag = null;
-        }
+            ShowVmSelection(vms.Count, running);
+    }
+
+    // The inspector for one selected VM: its details, notes and console choices
+    private void ShowSingleVm(VmDisplayItem single)
+    {
+        InspectorCaption.Text = "Selected";
+        InspectorName.Text = single.Name;
+        InspectorOs.Text = single.OsLabel;
+        InspectorSep.Text = " · ";
+        InspectorState.Text = single.StatusText;
+        // A resource reference, so it follows theme changes
+        InspectorState.SetResourceReference(TextElement.ForegroundProperty, single.IsRunning ? "ThemeGreen" : "ThemeOverlay1");
+        OpenConsoleText.Text = "Open SPICE console";
+        DetailId.Text = single.VmId.ToString();
+        ShowAddresses(single);
+        var pveNotes = string.Join("\n", single.ProxmoxNoteLines.Take(4));
+        DetailPveNotes.Text = pveNotes;
+        DetailPveNotes.Visibility = DetailPveNotesLabel.Visibility =
+            pveNotes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DetailNode.Text = single.Node;
+        DetailPool.Text = single.PoolOrDash;
+        NotesBox.Text = single.Notes;
+        NotesBox.Tag = single;
+        ShowConsoleChoices(single.VmId);
+    }
+
+    // The inspector for several selected VMs: counts only, no details
+    private void ShowVmSelection(int count, int running)
+    {
+        InspectorCaption.Text = "Selection";
+        InspectorName.Text = $"{count} VMs";
+        InspectorOs.Text = $"{running} running";
+        InspectorSep.Text = " · ";
+        InspectorState.Text = $"{count - running} stopped";
+        InspectorState.SetResourceReference(TextElement.ForegroundProperty, "ThemeSubtext0");
+        OpenConsoleText.Text = running == 1 ? "Open 1 console" : $"Open {running} consoles";
+        NotesBox.Tag = null;
     }
 
     private void OnVmDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1182,6 +1190,26 @@ public partial class MainWindow : Window
     private async Task LaunchOneAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm, string viewer,
         bool check = true)
     {
+        if (await RequestSpiceDataAsync(cluster, auth, vm) is not JsonElement data)
+            return;
+
+        var proxy = data.TryGetProperty("proxy", out var p) && p.ValueKind == JsonValueKind.String
+            ? p.GetString() ?? "" : "";
+        if (check && !await ConsoleReachableAsync(cluster, auth, vm, viewer, proxy))
+            return;
+        if (!check)
+            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: not checked");
+
+        await PrepareConsoleDisplayAsync(cluster, auth, vm);
+        var vvPath = ViewerService.WriteVvFile(VvContent(data, VmFullscreen(vm.VmId, $"{cluster.Name}:{vm.VmId}")));
+
+        ViewerService.LaunchSpice(viewer, vvPath);
+        StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
+    }
+
+    // Proxmox's spiceproxy answer for one VM (the connection details), or null after saying why not
+    private async Task<JsonElement?> RequestSpiceDataAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm)
+    {
         StatusLabel.Text = $"Requesting SPICE proxy for {vm.Name}...";
         DebugLogger.Log($"[SPICE] Launching VM {vm.VmId} ({vm.Name}) on {cluster.Name}, " +
             $"console via {(cluster.ConsoleViaProxmox ? "proxmox" : "host")}");
@@ -1194,32 +1222,23 @@ public partial class MainWindow : Window
         if (proxyJson?.TryGetProperty("data", out var data) != true || data.ValueKind != JsonValueKind.Object)
         {
             StatusLabel.Text = $"Failed to get SPICE proxy for VM {vm.VmId}";
-            return;
+            return null;
         }
+        return data;
+    }
 
-        var proxy = data.TryGetProperty("proxy", out var p) && p.ValueKind == JsonValueKind.String
-            ? p.GetString() ?? "" : "";
-        if (check)
-        {
-            StatusLabel.Text = $"Checking the console address for {vm.Name}...";
-            var problem = await ConsoleCheck.ProblemAsync(proxy);
-            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: {problem ?? "reachable"}");
-            if (problem != null)
-            {
-                await ConsoleUnreachableAsync(cluster, auth, vm, viewer, proxy, problem);
-                return;
-            }
-        }
-        else
-        {
-            DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: not checked");
-        }
-
-        await PrepareConsoleDisplayAsync(cluster, auth, vm);
-        var vvPath = ViewerService.WriteVvFile(VvContent(data, VmFullscreen(vm.VmId, $"{cluster.Name}:{vm.VmId}")));
-
-        ViewerService.LaunchSpice(viewer, vvPath);
-        StatusLabel.Text = $"Launched SPICE session for {vm.Name}";
+    // Test the console address; when this PC can't reach it, hand over to the explain-and-choose
+    // flow (which may launch again itself) and return false
+    private async Task<bool> ConsoleReachableAsync(ClusterConfig cluster, AuthInfo auth, VmDisplayItem vm,
+        string viewer, string proxy)
+    {
+        StatusLabel.Text = $"Checking the console address for {vm.Name}...";
+        var problem = await ConsoleCheck.ProblemAsync(proxy);
+        DebugLogger.Log($"[SPICE] Console address {(proxy.Length > 0 ? proxy : "(none)")}: {problem ?? "reachable"}");
+        if (problem == null)
+            return true;
+        await ConsoleUnreachableAsync(cluster, auth, vm, viewer, proxy, problem);
+        return false;
     }
 
     // The console address failed its check: explain, then switch, try anyway or stop
