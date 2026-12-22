@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Proxmox SPICE Connection Manager — Linux
+Proxmox SPICE Connection Manager — Linux and macOS
 A GUI app to manage and launch SPICE console sessions to Proxmox VMs.
 Connections are saved to ~/.config/proxmox-spice/connections.json
+On a Mac, macos/install.sh installs the app and all it needs except Spice Client.
 
 Dependencies: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
 
@@ -14,6 +15,7 @@ VERSION 2026.12.08
 from __future__ import annotations
 
 import copy
+import ctypes
 import fcntl
 import hashlib
 import http.client
@@ -49,6 +51,7 @@ APP_VERSION = "2026.12.08"
 REPO_URL = "https://github.com/darthrater78/proxmoxspicemanager"
 
 IS_MAC = sys.platform == "darwin"
+COMPUTER = "Mac" if IS_MAC else "PC"  # as messages call this machine
 
 Json = Dict[str, Any]  # a Proxmox API answer, a cluster or the config
 
@@ -177,7 +180,7 @@ THEMES = {
 }
 
 DEFAULT_THEME = "Catppuccin Mocha"
-DEFAULT_ACCENT = "Orange"
+DEFAULT_ACCENT = "Blue" if IS_MAC else "Orange"
 
 # Accent presets name a colour slot, so each one takes the active theme's shade of it
 ACCENTS = {
@@ -259,8 +262,12 @@ C = {}
 apply_theme(DEFAULT_THEME, DEFAULT_ACCENT)
 
 # Font constants — overridden by platform scripts before UI is built
-FONT = "sans-serif"
-MONO = "monospace"
+FONT = ".AppleSystemUIFont" if IS_MAC else "sans-serif"
+MONO = "Menlo" if IS_MAC else "monospace"
+
+# Key hints as a Mac writes them. F5 has none there: Refresh is an icon button
+MAC_KEYS = {"Ctrl+.": "⌘.", "Enter": "↩", "S": "⌘S", "Shift+S": "⇧⌘S", "R": "⌘R",
+            "P": "⌘P", "/": "⌘F", "F5": ""}
 
 
 
@@ -528,7 +535,7 @@ def console_proxy_problem(proxy: str, timeout: float = 3) -> str | None:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError):
-        return "This PC can't find that name in DNS."
+        return f"This {COMPUTER} can't find that name in DNS."
     problem = None
     for family, kind, proto, _, addr in infos[:2]:  # at most two tries, so at most 2x timeout
         try:
@@ -559,10 +566,37 @@ def virt_viewer_settings_path() -> Path:
     return Path(base) / "virt-viewer" / "settings"
 
 
+class _CGRect(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_double) for name in ("x", "y", "width", "height")]
+
+
+def _mac_monitors() -> list[Json]:
+    """list_monitors() on a Mac, main screen first, from CoreGraphics. Sizes are in points, not
+    Retina pixels: Spice Client asks the VM for its window's size in points."""
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cg.CGDisplayBounds.restype, cg.CGDisplayBounds.argtypes = _CGRect, [ctypes.c_uint32]
+        cg.CGMainDisplayID.restype = ctypes.c_uint32
+        ids, count = (ctypes.c_uint32 * 16)(), ctypes.c_uint32()
+        if cg.CGGetActiveDisplayList(ctypes.c_uint32(16), ids, ctypes.byref(count)):
+            return []
+        main = cg.CGMainDisplayID()
+    except (OSError, AttributeError):
+        return []
+    found = []
+    for display in sorted(ids[:count.value], key=lambda d: d != main):
+        box = cg.CGDisplayBounds(display)
+        found.append({"width": int(box.width), "height": int(box.height), "primary": display == main,
+                      "x": int(box.x), "y": int(box.y)})
+    return found
+
+
 def list_monitors() -> list[Json]:
     """This PC's monitors in the order GTK, and so remote-viewer, numbers them (RandR's order,
     as `xrandr --listmonitors` prints it): [{"width", "height", "primary", "x", "y"}]; [] if
     unknown. x, y: the monitor's top-left corner on the desktop."""
+    if IS_MAC:
+        return _mac_monitors()
     xrandr = shutil.which("xrandr")
     if not xrandr:
         return []
@@ -737,8 +771,8 @@ def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
 # an app, found in an Applications folder and started with `open`.
 VIEWER_NAME = "Spice Client" if IS_MAC else "remote-viewer"
 VIEWER_MISSING = (
-    "Spice Client isn't installed. Install it with:\n\n"
-    "brew install --cask nlink-jp/tap/spice-client" if IS_MAC
+    "Spice Client, which shows the console, isn't installed.\n\n"
+    "Settings → Check prerequisites has the steps to install it." if IS_MAC
     else "remote-viewer isn't installed (package virt-viewer).")
 MAC_VV_LIFETIME = 60  # seconds; Proxmox's ticket in the file is dead after about 30
 
@@ -792,7 +826,7 @@ def load_config(config_file: Path) -> Json:
 
 
 # ─── Hover Button ─────────────────────────────────────────────────────────────
-class HoverButton(tk.Button):
+class PlainHoverButton(tk.Button):
     def __init__(self, master, hover_bg=None, hover_fg=None, **kw):
         self._normal_bg = kw.get("bg", C["surface0"])
         self._normal_fg = kw.get("fg", C["text"])
@@ -920,7 +954,7 @@ class ClusterDialog(tk.Toplevel):
             value=CONSOLE_VIA_PROXMOX, **console_radio,
         ).pack(side="left")
         tk.Label(
-            main, text="The node name only works if this PC can find it in DNS.",
+            main, text=f"The node name only works if this {COMPUTER} can find it in DNS.",
             bg=C["base"], fg=C["subtext0"], font=(FONT, 9), anchor="w",
         ).grid(row=10, column=0, sticky="w", pady=(2, 0))
 
@@ -1054,12 +1088,12 @@ class ConsoleUnreachableDialog(tk.Toplevel):
         text(problem, fg=C["subtext0"])
         if via_host:
             advice = (f"This is the server address from {cluster['name']}'s settings. Check that "
-                      f"port {port} is open between this PC and the server: Proxmox's SPICE proxy "
+                      f"port {port} is open between this {COMPUTER} and the server: Proxmox's SPICE proxy "
                       "listens there. Or try Proxmox's own node name instead.")
             switch = "Use Proxmox's node name"
         else:
             advice = (f"This is the node's own name, from its hostname setting in Proxmox. Make sure "
-                      f"{host} has an entry in your DNS server, or in this PC's hosts file, pointing "
+                      f"{host} has an entry in your DNS server, or in this {COMPUTER}'s hosts file, pointing "
                       f"at the Proxmox server. Or connect through the address this app uses, "
                       f"{server}, instead.")
             switch = "Use server address"
@@ -1129,8 +1163,15 @@ class ConsoleDisplayDialog(tk.Toplevel):
     def _build_monitor_choice(self, main, config, monitors):
         """The full-screen monitor radio list and the "Open consoles full screen" box."""
         radio = self._choice()
-        tk.Label(main, text="FULL-SCREEN MONITOR", **self._heading()).pack(fill="x", pady=(0, 4))
         self.monitor_var = tk.IntVar(value=int(config.get("console_monitor") or 0))
+        self.fullscreen_var = tk.BooleanVar(value=bool(config.get("console_fullscreen")))
+        if IS_MAC:  # Spice Client has no monitor setting
+            tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
+                           **radio).pack(fill="x")
+            tk.Label(main, text="For every VM; a VM can have its own choice in its details.",
+                     **self._note()).pack(fill="x", pady=(2, 16))
+            return
+        tk.Label(main, text="FULL-SCREEN MONITOR", **self._heading()).pack(fill="x", pady=(0, 4))
         tk.Radiobutton(main, text="Automatic (the viewer decides)", variable=self.monitor_var,
                        value=0, **radio).pack(fill="x")
         for n in range(1, (len(monitors) or 4) + 1):
@@ -1141,7 +1182,6 @@ class ConsoleDisplayDialog(tk.Toplevel):
                             "wrong screen, choose another number. A VM can have its own choice "
                             "under Monitor in its details.", **self._note()).pack(fill="x", pady=(4, 12))
 
-        self.fullscreen_var = tk.BooleanVar(value=bool(config.get("console_fullscreen")))
         tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
                        **radio).pack(fill="x")
         tk.Label(main, text="For every VM; a VM can have its own choice in its details. The "
@@ -1315,7 +1355,7 @@ class SnapshotDialog(tk.Toplevel):
         self.snap_tree.column("date", width=date_width, minwidth=date_width, stretch=False)
         self.snap_tree.column("description", width=250, minwidth=100)
 
-        scrollbar = ttk.Scrollbar(
+        scrollbar = Scrollbar(
             tree_frame, orient="vertical", command=self.snap_tree.yview
         )
         self.snap_tree.configure(yscrollcommand=scrollbar.set)
@@ -1712,8 +1752,9 @@ class KeyCap(tk.Label):
     def __init__(self, master, text, bg, fg=None):
         fg = fg or C["overlay1"]
         super().__init__(
-            master, text=text, bg=bg, fg=fg, font=(MONO, 8), padx=4, pady=0,
-            highlightthickness=1, highlightbackground=mix(fg, bg, 0.5),
+            master, text=MAC_KEYS.get(text, text) if IS_MAC else text, bg=bg, fg=fg,
+            font=(FONT, 9) if IS_MAC else (MONO, 8), padx=4, pady=0,
+            highlightthickness=0 if IS_MAC else 1, highlightbackground=mix(fg, bg, 0.5),
         )
 
 
@@ -1741,32 +1782,38 @@ LINE_ICONS = {
 }
 
 
+def draw_line_icon(canvas: tk.Canvas, name: str, color: str, dx: float = 0, dy: float = 0) -> None:
+    """Draws a LINE_ICONS icon on a canvas, its top left corner at (dx, dy)."""
+    stroke = {"width": 1.4}
+    for op, points, *angles in LINE_ICONS[name]:
+        coords = [v + (dy if i % 2 else dx) for i, v in enumerate(points)]
+        if op == "line":
+            canvas.create_line(*coords, fill=color, capstyle="round", joinstyle="round",
+                               tags="stroke", **stroke)
+        elif op == "poly":
+            canvas.create_polygon(*coords, fill="", outline=color, joinstyle="round",
+                                  tags="outline", **stroke)
+        elif op == "oval":
+            canvas.create_oval(*coords, outline=color, tags="outline", **stroke)
+        else:
+            start, extent = angles
+            canvas.create_arc(*coords, start=start, extent=extent, style="arc",
+                              outline=color, tags="outline", **stroke)
+
+
 class LineIcon(tk.Canvas):
     """A 16 px stroked icon from LINE_ICONS."""
 
     def __init__(self, master, name, bg, color):
         super().__init__(master, width=16, height=16, bg=bg, highlightthickness=0, bd=0)
-        stroke = {"width": 1.4}
-        for op, coords, *angles in LINE_ICONS[name]:
-            if op == "line":
-                self.create_line(*coords, fill=color, capstyle="round", joinstyle="round",
-                                 tags="stroke", **stroke)
-            elif op == "poly":
-                self.create_polygon(*coords, fill="", outline=color, joinstyle="round",
-                                    tags="outline", **stroke)
-            elif op == "oval":
-                self.create_oval(*coords, outline=color, tags="outline", **stroke)
-            else:
-                start, extent = angles
-                self.create_arc(*coords, start=start, extent=extent, style="arc",
-                                outline=color, tags="outline", **stroke)
+        draw_line_icon(self, name, color)
 
     def set_color(self, color):
         self.itemconfig("stroke", fill=color)
         self.itemconfig("outline", outline=color)
 
 
-class ActionButton(tk.Frame):
+class FlatButton(tk.Frame):
     """Flat button made of labels: icon, text and key hint, with hover and a
     disabled state. tk.Button can't hold a right-aligned key hint."""
 
@@ -1850,6 +1897,156 @@ class ActionButton(tk.Frame):
             text = elide(self._text, width - 2, self._font)
         if self.label.cget("text") != text:
             self.label.config(text=text)
+
+
+class RoundButton(tk.Canvas):
+    """FlatButton's Mac counterpart, with the same arguments: rounded, and drawn on a canvas
+    because Tk frames have square corners."""
+
+    def __init__(self, master, text, command, icon="", key="", bg=None, fg=None,
+                 hover_bg=None, border=None, bold=False, pady=6, padx=10, icon_fg=None, elide=False):
+        self._font = tkfont.Font(font=(FONT, 10, "bold") if bold else (FONT, 10))
+        self._key_font = tkfont.Font(font=(FONT, 9))
+        self._bg = bg or C["surface0"]
+        self._hover_bg = hover_bg or C["surface1"]
+        self._fg = fg or C["text"]
+        self._icon_fg = icon_fg or fg or C["subtext1"]
+        self._key_fg = fg or C["overlay1"]
+        self._hover_fg = getattr(self, "_hover_fg", None) or self._fg
+        self._text, self._icon, self._padx = text, icon, padx
+        self._key = MAC_KEYS.get(key, key)
+        self._command = command
+        self._enabled = True
+        self._hover = False
+        width = 2 * padx + self._font.measure(text) + (16 if icon else 0)
+        if icon and text:
+            width += 6
+        if self._key:
+            width += self._key_font.measure(self._key) + 12
+        super().__init__(master, width=width, height=self._font.metrics("linespace") + 2 * pady + 4,
+                         bg=master["bg"], highlightthickness=0, bd=0, cursor="hand2")
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Button-1>", self._click)
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+
+    def _set_hover(self, hover):
+        self._hover = hover
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        fill = self._hover_bg if self._hover and self._enabled else self._bg
+        round_rect(self, 0, 0, w, h, 16, fill=fill, outline="")
+
+        def shade(color):
+            return color if self._enabled else mix(color, self._bg, 0.6)
+        x, right = self._padx, w - self._padx
+        if self._icon:
+            draw_line_icon(self, self._icon, shade(self._icon_fg), x, (h - 16) / 2)
+            x += 22
+        if self._key:
+            self.create_text(right, h / 2, text=self._key, anchor="e", font=self._key_font,
+                             fill=shade(self._key_fg))
+            right -= self._key_font.measure(self._key) + 8
+        self.create_text(x, h / 2, text=elide(self._text, right - x + 2, self._font), anchor="w",
+                         fill=shade(self._hover_fg if self._hover else self._fg), font=self._font)
+
+    def _click(self, event=None):
+        if self._enabled and self._command:
+            self._command()
+        return "break"
+
+    def set_enabled(self, enabled):
+        self._enabled = enabled
+        self.config(cursor="hand2" if enabled else "arrow")
+        self._draw()
+
+    def set_text(self, text):
+        self._text = text
+        self._draw()
+
+
+class RoundHoverButton(RoundButton):
+    """A dialog's button on a Mac, where Tk's own buttons ignore the colours they are given."""
+
+    def __init__(self, master, text="", command=None, hover_bg=None, hover_fg=None, bg=None, fg=None,
+                 font=None, padx=10, pady=6, relief=None):
+        self._hover_fg = hover_fg
+        super().__init__(master, text.strip(), command, bg=bg, fg=fg, hover_bg=hover_bg,
+                         bold=font is not None and "bold" in font, padx=padx, pady=max(pady - 2, 1))
+
+
+class SlimScrollbar(tk.Canvas):
+    """A thin rounded scroll bar with no arrows, as on a Mac; used like ttk.Scrollbar."""
+
+    def __init__(self, master, command, **_):
+        super().__init__(master, width=9, bg=master["bg"], highlightthickness=0, bd=0)
+        self._command = command
+        self._span = (0.0, 1.0)
+        self._grab = 0.0
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", lambda e: self._command("moveto", self._at(e) - self._grab))
+
+    def set(self, first, last):
+        self._span = (float(first), float(last))
+        self._draw()
+
+    def _at(self, event):
+        return event.y / max(self.winfo_height(), 1)
+
+    def _press(self, event):
+        first, last = self._span
+        at = self._at(event)
+        # On the thumb: drag from there. Beside it: bring its middle to the pointer
+        self._grab = at - first if first <= at <= last else (last - first) / 2
+        self._command("moveto", at - self._grab)
+
+    def _draw(self):
+        self.delete("all")
+        h = self.winfo_height()
+        y1, y2 = self._span[0] * h, self._span[1] * h
+        round_rect(self, 1, y1 + 2, 8, max(y2 - 2, y1 + 22), 7, fill=C["surface2"], outline="")
+
+
+ActionButton = RoundButton if IS_MAC else FlatButton
+HoverButton = RoundHoverButton if IS_MAC else PlainHoverButton
+Scrollbar = SlimScrollbar if IS_MAC else ttk.Scrollbar
+
+
+class SegmentedControl(tk.Canvas):
+    """The Mac's All / Running / Stopped switch: one rounded bar, the chosen part raised."""
+
+    def __init__(self, master, command):
+        super().__init__(master, height=28, bg=master["bg"], highlightthickness=0, cursor="hand2")
+        self._command = command
+        self._font = tkfont.Font(font=(FONT, 10))
+        self._parts = []          # (key, x1, x2)
+        self.bind("<Button-1>", self._click)
+
+    def set(self, items, selected):
+        """items: (key, label) pairs."""
+        self.delete("all")
+        self._parts, x = [], 2
+        for key, label in items:
+            width = self._font.measure(label) + 22
+            self._parts.append((key, x, x + width))
+            x += width
+        self.config(width=x + 2)
+        round_rect(self, 0, 0, x + 2, 28, 16, fill=C["surface0"], outline="")
+        for (key, label), (_, x1, x2) in zip(items, self._parts):
+            if key == selected:
+                round_rect(self, x1, 2, x2, 26, 14, fill=C["surface2"], outline="")
+            self.create_text((x1 + x2) / 2, 14, text=label, font=self._font,
+                             fill=legible(C["text"], [C["surface2"]]) if key == selected else C["text"])
+
+    def _click(self, event):
+        for key, x1, x2 in self._parts:
+            if x1 <= event.x < x2:
+                self._command(key)
+        return "break"
 
 
 class Chip(tk.Canvas):
@@ -1945,7 +2142,7 @@ class VmList(tk.Frame):
 
         self.headings = tk.Canvas(self, height=26, bg=C["base"], highlightthickness=0)
         self.canvas = tk.Canvas(self, bg=C["base"], highlightthickness=0, takefocus=1)
-        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.scrollbar = Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.headings.grid(row=0, column=0, sticky="ew", pady=(0, 2))
         self.canvas.grid(row=1, column=0, sticky="nsew")
         self.grid_columnconfigure(0, weight=1)
@@ -2232,7 +2429,7 @@ class VmList(tk.Frame):
         if kind == "node":
             self.app._toggle_node(key)
             return "break"
-        ctrl, shift = event.state & 0x4, event.state & 0x1
+        ctrl, shift = event.state & (0x8 if IS_MAC else 0x4), event.state & 0x1  # Mac: Command
         if on_button:
             self.selection_set([key])
             kind = self._items[("vm", key)]["button"][1]
@@ -2321,6 +2518,122 @@ class VmList(tk.Frame):
             self.app._sort_by(col)
 
 
+def list_shape(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, top: bool,
+               bottom: bool, **kw: Any) -> int:
+    """A row's outline inside a rounded group: only the group's own corners are round."""
+    t, b = 22 if top else 0, 22 if bottom else 0
+    points = [x1 + t, y1, x2 - t, y1, x2, y1, x2, y1 + t, x2, y2 - b, x2, y2,
+              x2 - b, y2, x1 + b, y2, x1, y2, x1, y2 - b, x1, y1 + t, x1, y1]
+    # A point given twice keeps a smoothed outline sharp there
+    points = [v for i in range(0, len(points), 2) for v in points[i:i + 2] * (
+        1 if (t if points[i + 1] < (y1 + y2) / 2 else b) else 2)]
+    return canvas.create_polygon(points, smooth=True, **kw)
+
+
+class MacVmList(VmList):
+    """The list as a Mac draws one: each node's VMs in one rounded group with thin lines
+    between them, the selected row tinted, and the accent only on the selected VM's button.
+    There are no column headings; the Sort menu does their job."""
+
+    ROW_H, BAND_H, GAP, PAD = 48, 30, 0, 14
+    FIXED = {"badge": 22, "snaps": 52, "status": 74, "button": 82}
+    HEADINGS = ()
+
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        self.headings.grid_remove()
+        # Light themes: the page's cards are heavy at this size, so groups use the panel colour
+        light = luminance(C["base"]) > 0.18
+        self._card = C["mantle"] if light else C["surface0"]
+        self._plain = C["surface0"] if light else C["surface1"]
+
+    def _draw(self):
+        self._ends = {}           # iid -> (first in its group, last in its group)
+        kinds = [None, *(row[0] for row in self._rows), None]
+        for i, row in enumerate(self._rows, 1):
+            if row[0] == "vm":
+                self._ends[row[1]] = (kinds[i - 1] != "vm", kinds[i + 1] != "vm")
+        super()._draw()
+
+    def _draw_band(self, y, x2, node, is_open, running, total):
+        c = self.canvas
+        mid = y + self.BAND_H // 2
+        bg = round_rect(c, 0, y + 2, x2, y + self.BAND_H - 2, 12, fill=C["base"], outline="")
+        if is_open:
+            c.create_line(8, mid - 2, 12, mid + 2, 16, mid - 2, fill=C["subtext0"], width=1.5)
+        else:
+            c.create_line(10, mid - 4, 14, mid, 10, mid + 4, fill=C["subtext0"], width=1.5)
+        c.create_text(24, mid, text=node, anchor="w", fill=C["text"], font=self._name_font)
+        c.create_text(x2 - 8, mid, text=f"{running} of {total} running", anchor="e",
+                      fill=C["subtext0"], font=self._cell_font)
+        self._items[("node", node)] = {"bg": bg}
+
+    def _draw_vm(self, y, x2, iid, vm, detail):
+        c = self.canvas
+        cols = self._cols
+        running = vm["status"] == "running"
+        mid = y + self.ROW_H // 2
+        first, last = self._ends[iid]
+        bg = list_shape(c, 0, y, x2, y + self.ROW_H, first, last, fill=self._card, outline="")
+        if not first:
+            c.create_line(self.PAD + self.FIXED["badge"], y, x2, y, fill=self._plain)
+        x = cols["badge"][0]
+        c.create_oval(x, mid - 4, x + 8, mid + 4, outline="",
+                      fill=C["green"] if running else C["overlay0"])
+        texts = []                # (item, colour), recoloured to stay readable on the tint
+
+        def write(col, dy, text, slot, font, room):
+            x, w = cols[col]
+            texts.append((c.create_text(x, mid + dy, text=elide(text, w - room, font), anchor="w",
+                                        fill=C[slot], font=font), C[slot]))
+        write("name", -8, vm["name"], "text" if running else "subtext0", self._name_font, 8)
+        write("name", 9, detail, "subtext0", self._detail_font, 8)
+        if "ip" in cols:
+            write("ip", 0, self.app._address_cell(vm, cols["ip"][1] - 24), "subtext1",
+                  self._mono_font, 0)
+        if "notes" in cols:
+            write("notes", 0, notes_cell(vm), "subtext1", self._cell_font, 10)
+        if "snaps" in cols and vm["snaps"]:
+            x, _ = cols["snaps"]
+            self._camera(x, mid)
+            texts.append((c.create_text(x + 20, mid, text=str(vm["snaps"]), anchor="w",
+                                        fill=C["subtext0"], font=self._cell_font), C["subtext0"]))
+        write("status", 0, vm["status"].title() or "Unknown", "subtext1", self._cell_font, 0)
+        x, w = cols["button"]
+        button = round_rect(c, x, mid - 13, x + w, mid + 13, 14, fill=self._plain, outline="")
+        label = c.create_text(x + w / 2, mid, text="Connect" if running else "Start",
+                              fill=C["text"], font=self._cell_font)
+        self._items[("vm", iid)] = {
+            "bg": bg, "texts": texts, "label": label,
+            "button": (button, "connect" if running else "start", x, x + w, mid - 13, mid + 13)}
+
+    def _restyle(self, kind, key):
+        items = self._items.get((kind, key))
+        if not items:
+            return
+        hovered = self._hover is not None and self._hover[:2] == (kind, key)
+        c = self.canvas
+        if kind == "node":
+            c.itemconfig(items["bg"], fill=C["surface0"] if hovered else C["base"])
+            return
+        selected = key in self._sel
+        fill = self._card
+        if selected:
+            fill = mix(self._card, C["accent"], 0.24)
+        elif hovered:
+            fill = mix(self._card, self._plain, 0.35)
+        c.itemconfig(items["bg"], fill=fill)
+        for item, color in items["texts"]:
+            c.itemconfig(item, fill=legible(color, [fill]))
+        button, button_kind = items["button"][:2]
+        accent = selected and button_kind == "connect"
+        on_button = hovered and self._hover[2]
+        plain = C["surface2"] if on_button else C["surface1"] if selected else self._plain
+        lit = mix(C["accent"], C["text"], 0.18) if on_button else C["accent"]
+        c.itemconfig(button, fill=lit if accent else plain)
+        c.itemconfig(items["label"], fill=C["on_accent"] if accent else legible(C["text"], [plain]))
+
+
 class ProxmoxSpiceManagerBase(tk.Tk):
     """Base class with all shared UI and logic. Subclasses must implement
     the platform-specific methods listed below."""
@@ -2346,10 +2659,11 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         if failed:
             details = "\n".join(f"{name}: {error}" for name, error in failed.items())
             messagebox.showerror(
-                "Keyring",
-                "The token secret couldn't be saved in the system keyring:\n\n"
-                f"{details}\n\nThe cluster is saved without it, so it can't log in yet. Check "
-                "that a keyring (GNOME Keyring or KWallet) is running and unlocked, then edit "
+                "Keychain" if IS_MAC else "Keyring",
+                f"The token secret couldn't be saved in the {'Keychain' if IS_MAC else 'system keyring'}:\n\n"
+                f"{details}\n\nThe cluster is saved without it, so it can't log in yet. Check that "
+                + ("the login Keychain is unlocked (Keychain Access app)" if IS_MAC else
+                   "a keyring (GNOME Keyring or KWallet) is running and unlocked") + ", then edit "
                 "the cluster and enter the secret again.",
                 parent=self,
             )
@@ -2400,6 +2714,13 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         super().__init__()
         version = self._get_app_version()
         self.title(f"Proxmox SPICE Manager v{version}")
+        if IS_MAC:
+            # The sidebar runs up to the top of the window, under the close button; a title
+            # would be drawn over the list. Tk takes this only before the window is shown
+            self.title("")
+            self.wm_attributes("-stylemask", ("titled", "closable", "miniaturizable", "resizable",
+                                              "fullsizecontentview"))
+            self.createcommand("::tk::mac::ShowPreferences", self._open_settings)  # ⌘,
         self.geometry("1280x760")
         self.minsize(1000, 600)
         self._platform_set_icon()
@@ -2522,12 +2843,12 @@ class ProxmoxSpiceManagerBase(tk.Tk):
     def _open_log_folder(self):
         folder = os.path.dirname(DebugLogger.log_file_path())
         os.makedirs(folder, exist_ok=True)
-        subprocess.Popen(["xdg-open", folder])
+        subprocess.Popen(["open" if IS_MAC else "xdg-open", folder])
 
     def _open_debug_log(self):
         path = DebugLogger.log_file_path()
         if os.path.isfile(path):
-            subprocess.Popen(["xdg-open", path])
+            subprocess.Popen(["open" if IS_MAC else "xdg-open", path])
         else:
             messagebox.showinfo(
                 "No Log", "No debug log file exists yet.\n"
@@ -2560,20 +2881,26 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         )
         style.map("Vertical.TScrollbar", background=[("active", C["surface2"])])
 
-        sidebar = tk.Frame(self, bg=C["crust"], width=232)
+        sidebar = tk.Frame(self, bg=C["mantle"] if IS_MAC else C["crust"], width=232)
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
-        self._build_sidebar(sidebar)
+        if IS_MAC:
+            self._build_mac_sidebar(sidebar)
+            tk.Frame(self, bg=C["surface0"], width=1).pack(side="left", fill="y")
+        else:
+            self._build_sidebar(sidebar)
 
-        card = tk.Frame(self, bg=C["base"], highlightthickness=1,
+        card = tk.Frame(self, bg=C["base"], highlightthickness=0 if IS_MAC else 1,
                         highlightbackground=C["surface0"])
-        card.pack(side="left", fill="both", expand=True, padx=(0, 8), pady=8)
+        card.pack(side="left", fill="both", expand=True, padx=0 if IS_MAC else (0, 8),
+                  pady=0 if IS_MAC else 8)
         inspector = tk.Frame(card, bg=C["mantle"], width=290)
         inspector.pack(side="right", fill="y")
         inspector.pack_propagate(False)
         tk.Frame(card, bg=C["surface0"], width=1).pack(side="right", fill="y")
         main = tk.Frame(card, bg=C["base"])
-        main.pack(side="left", fill="both", expand=True, padx=(24, 16), pady=(20, 12))
+        main.pack(side="left", fill="both", expand=True, padx=(20, 16) if IS_MAC else (24, 16),
+                  pady=(30, 12) if IS_MAC else (20, 12))
 
         self._build_list(main)
         self._build_inspector(inspector)
@@ -2581,6 +2908,63 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self._render_vms()
 
     # ── Sidebar ──────────────────────────────────────────────────────────────
+    def _build_mac_sidebar(self, sidebar):
+        bg = C["mantle"]
+        bottom = tk.Frame(sidebar, bg=bg)
+        bottom.pack(side="bottom", fill="x", padx=10, pady=(0, 12))
+        nav = {"bg": bg, "hover_bg": C["surface0"], "pady": 5}
+        ActionButton(bottom, "Add cluster", self._add_cluster, icon="plus", **nav).pack(fill="x")
+        row = tk.Frame(bottom, bg=bg)
+        row.pack(fill="x")
+        self._appearance_btn = self._build_appearance_button(row)
+        self._appearance_btn.pack(side="right", padx=(4, 0))
+        self._settings_btn = ActionButton(row, "Settings", self._open_settings, icon="gear", **nav)
+        self._settings_btn.pack(side="left", fill="x", expand=True)
+        version = self._get_app_version()
+        tk.Label(bottom, text=f"Version {version}", bg=bg, fg=C["subtext0"], font=(FONT, 8), padx=0,
+                 bd=0).pack(anchor="w", padx=12, pady=(8, 0))
+        links = tk.Frame(bottom, bg=bg)
+        links.pack(anchor="w", padx=12)
+        for i, (text, url) in enumerate((
+                ("GitHub", REPO_URL), ("Release notes", f"{REPO_URL}/releases/tag/v{version}"))):
+            if i:
+                tk.Label(links, text="·", bg=bg, fg=C["overlay1"], font=(FONT, 8), padx=4,
+                         bd=0).pack(side="left")
+            link = tk.Label(links, text=text, bg=bg, fg=legible(C["accent"], [bg]), font=(FONT, 8),
+                            cursor="hand2", padx=0, bd=0)
+            link.pack(side="left")
+            link.bind("<Button-1>", lambda e, u=url: webbrowser.open(u))
+
+        # The close, minimise and zoom buttons sit in the space above
+        tk.Label(sidebar, text="Clusters", bg=bg, fg=C["subtext0"],
+                 font=(FONT, 9, "bold")).pack(anchor="w", padx=18, pady=(46, 4))
+        self._cluster_frame = tk.Frame(sidebar, bg=bg)
+        self._cluster_frame.pack(fill="both", expand=True, padx=10)
+
+    def _mac_cluster_row(self, idx, cluster, dot_color, count):
+        selected = idx == self._cluster_idx
+        row = tk.Canvas(self._cluster_frame, height=32, bg=C["mantle"], highlightthickness=0,
+                        cursor="hand2")
+        row.pack(fill="x", pady=1)
+        fonts = tkfont.Font(font=(FONT, 10)), tkfont.Font(font=(FONT, 9))
+
+        def draw(hover=False):
+            row.delete("all")
+            w = row.winfo_width()
+            if selected or hover:
+                round_rect(row, 0, 0, w, 32, 16, outline="", fill=C["surface0"] if selected
+                           else mix(C["mantle"], C["surface0"], 0.5))
+            row.create_oval(10, 12, 18, 20, fill=dot_color, outline="")
+            row.create_text(w - 10, 16, text=count, anchor="e", fill=C["subtext0"], font=fonts[1])
+            room = w - 28 - 18 - fonts[1].measure(count)
+            row.create_text(28, 16, text=elide(cluster["name"], room, fonts[0]), anchor="w",
+                            fill=C["text"], font=fonts[0])
+        row.bind("<Configure>", lambda e: draw())
+        row.bind("<Enter>", lambda e: draw(True))
+        row.bind("<Leave>", lambda e: draw())
+        row.bind("<Button-1>", lambda e: self._select_cluster(idx))
+        row.bind("<Double-Button-1>", lambda e: self._edit_cluster())
+
     def _build_sidebar(self, sidebar):
         brand = tk.Frame(sidebar, bg=C["crust"])
         brand.pack(fill="x", padx=(20, 8), pady=(18, 22))  # room for a v2026.12.08-2
@@ -2651,6 +3035,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
         tools = tk.Frame(header, bg=C["base"])
         tools.pack(side="right", anchor="n", pady=(4, 0))
+        self._segments = ()
+        if IS_MAC:  # shown here when it fits, else over the list
+            self._segments = (SegmentedControl(tools, self._set_vm_filter),)
         search = tk.Frame(tools, bg=C["mantle"], highlightthickness=1,
                           highlightbackground=C["surface1"])
         search.pack(side="left", padx=(0, 8))
@@ -2669,7 +3056,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         self.search_entry.bind("<FocusIn>", lambda e: self._update_search_hint())
         self.search_entry.bind("<FocusOut>", lambda e: self._update_search_hint())
         self._update_search_hint()
-        self._refresh_btn = ActionButton(tools, "Refresh", self._refresh_vms, icon="refresh",
+        self._search_box = search
+        self._refresh_btn = ActionButton(tools, "" if IS_MAC else "Refresh", self._refresh_vms, icon="refresh",
                                          key="F5", pady=4)
         self._refresh_btn.pack(side="left")
         self._header_tools = tools
@@ -2695,7 +3083,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         _, filters, options = self._chip_rows
         self._chips_wrapped = None
         self._chips = {}
-        for key in ("all", "running", "stopped"):
+        if IS_MAC:
+            self._segments += (SegmentedControl(filters, self._set_vm_filter),)
+        for key in () if IS_MAC else ("all", "running", "stopped"):
             chip = Chip(filters, lambda k=key: self._set_vm_filter(k))
             chip.pack(side="left", padx=(0, 6))
             self._chips[key] = chip
@@ -2708,7 +3098,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
         table = tk.Frame(main, bg=C["base"])
         table.pack(fill="both", expand=True)
-        self.vm_list = VmList(table, self)
+        self.vm_list = (MacVmList if IS_MAC else VmList)(table, self)
         self.vm_list.pack(fill="both", expand=True)
         self._empty_label = tk.Label(table, bg=C["base"], fg=C["overlay1"], font=(FONT, 10))
 
@@ -2729,6 +3119,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             self.cluster_title.config(text=self._title_text)
             return
         char = entry_font.measure("0")
+        if IS_MAC:
+            self._fit_mac_header(width, title_font, char)
+            return
         label = self._refresh_btn.label
         label_width = label.winfo_reqwidth() if label.winfo_manager() else 0
         other = (self._header_tools.winfo_reqwidth() - label_width
@@ -2749,6 +3142,32 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             self.search_entry.config(width=fit)
         room = width - other - fit * char - 16
         self.cluster_title.config(text=elide(self._title_text, room, title_font))
+
+    def _fit_mac_header(self, width, title_font, char):
+        """The filter moves down to the list's own row before the search box or the title give
+        up width."""
+        top, low = self._segments
+        entry = int(self.search_entry.cget("width")) * char
+        other = self._search_box.winfo_reqwidth() - entry + self._refresh_btn.winfo_reqwidth() + 24
+        spare = width - other - title_font.measure(self._title_text)
+        segment = top.winfo_reqwidth() + 8
+        in_header = spare - segment >= 12 * char
+        if in_header != bool(top.winfo_manager()) or in_header == bool(low.winfo_manager()):
+            if in_header:
+                low.pack_forget()
+                top.pack(side="left", padx=(0, 8), before=self._search_box)
+            else:
+                top.pack_forget()
+                low.pack(side="left")
+            self._chips_wrapped = None
+            self.after_idle(self._fit_chips)
+        if in_header:
+            other += segment
+            spare -= segment
+        fit = max(12, min(18, spare // char))
+        if fit != int(self.search_entry.cget("width")):
+            self.search_entry.config(width=fit)
+        self.cluster_title.config(text=elide(self._title_text, width - other - fit * char, title_font))
 
     def _fit_chips(self):
         row, filters, options = self._chip_rows
@@ -2794,6 +3213,11 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         counts = {"all": len(self._vms), "running": running,
                   "stopped": len(self._vms) - running}
         labels = {"all": "All", "running": "Running", "stopped": "Stopped"}
+        for segment in self._segments:
+            segment.set([(key, f"{label} {counts[key]}") for key, label in labels.items()],
+                        self._vm_filter)
+        if self._segments:
+            self.after_idle(self._fit_header)
         for key, chip in self._chips.items():
             on = key == self._vm_filter
             chip.set(f"{labels[key]}  {counts[key]}",
@@ -2873,6 +3297,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
     def _vm_row(self, vm):
         # Second line of a row: "101 · desktops", led by the node when ungrouped
         parts = ("" if self._group_by_node else vm["node"], str(vm["vmid"]), vm["pool"])
+        if IS_MAC:  # no OS badge there, so it is named here
+            parts = (os_label(vm["ostype"]), *parts)
         return ("vm", f"vm:{vm['vmid']}", vm, " · ".join(p for p in parts if p))
 
     def _show_addresses(self, vm):
@@ -2992,9 +3418,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         """Everything above Force stop scrolls when the window is too short for it.
         Returns the frame the inspector's content goes in."""
         scroll = tk.Frame(insp, bg=bg)
-        scroll.pack(fill="both", expand=True, pady=(22, 0))
+        scroll.pack(fill="both", expand=True, pady=(34 if IS_MAC else 22, 0))
         canvas = tk.Canvas(scroll, bg=bg, highlightthickness=0, bd=0)
-        bar = ttk.Scrollbar(scroll, orient="vertical", command=canvas.yview)
+        bar = Scrollbar(scroll, orient="vertical", command=canvas.yview)
         canvas.pack(side="left", fill="both", expand=True)
         body = tk.Frame(canvas, bg=bg)
         window = canvas.create_window(20, 0, window=body, anchor="nw")
@@ -3026,7 +3452,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         """Caption, VM name, OS · state, and the Open SPICE console button."""
         self._insp_caption = tk.Label(body, text="Selected", bg=bg, fg=C["subtext0"],
                                       font=(FONT, 9), anchor="w")
-        self._insp_caption.pack(fill="x")
+        if not IS_MAC:
+            self._insp_caption.pack(fill="x")
         self._insp_name = tk.Label(body, bg=bg, fg=C["text"], font=(FONT, 16, "bold"),
                                    anchor="w")
         self._insp_name.pack(fill="x", pady=(2, 0))
@@ -3034,7 +3461,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         sub.pack(fill="x")
         self._insp_os = tk.Label(sub, bg=bg, fg=C["subtext0"], font=(FONT, 10))
         self._insp_os.pack(side="left")
-        tk.Label(sub, text=" · ", bg=bg, fg=C["subtext0"], font=(FONT, 10)).pack(side="left")
+        self._insp_sep = tk.Label(sub, text=" · ", bg=bg, fg=C["subtext0"], font=(FONT, 10))
+        self._insp_sep.pack(side="left")
         self._insp_state = tk.Label(sub, bg=bg, fg=C["green"], font=(FONT, 10))
         self._insp_state.pack(side="left")
 
@@ -3110,6 +3538,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for widget in (monitor, self._monitor_value, arrow):
             widget.bind("<Button-1>", lambda e: self._open_monitor_menu())
         self._monitor_box = monitor
+        if IS_MAC:  # Spice Client opens on the screen it is on; it has no monitor setting
+            for widget in details.grid_slaves(row=6):
+                widget.grid_remove()
 
     def _build_insp_actions(self, body):
         """Start, Shut down, Reboot, Snapshots, Roll back."""
@@ -3169,6 +3600,11 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         is_running = single["status"] == "running"
         self._insp_state.config(text=single["status"].title() or "Unknown",
                                 fg=C["green"] if is_running else C["overlay1"])
+        if IS_MAC:  # "● Running on pve1"; the row names the OS
+            self._insp_os.config(text="●", fg=C["green"] if is_running else C["overlay0"])
+            self._insp_sep.config(text="")
+            self._insp_state.config(text=f"{single['status'].title() or 'Unknown'} on {single['node']}",
+                                    fg=C["subtext0"])
         self._console_btn.set_text("Open SPICE console")
         self._detail["vmid"].config(text=single["vmid"])
         self._show_addresses(single)
@@ -3190,7 +3626,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         """The inspector for several selected VMs: counts only, no details."""
         self._insp_caption.config(text="Selection")
         self._insp_name.config(text=f"{len(vms)} VMs")
-        self._insp_os.config(text=f"{running} running")
+        self._insp_os.config(text=f"{running} running", fg=C["subtext0"])
+        self._insp_sep.config(text=" · ")
         self._insp_state.config(text=f"{len(vms) - running} stopped", fg=C["subtext0"])
         self._console_btn.set_text("Open 1 console" if running == 1
                                    else f"Open {running} consoles")
@@ -3254,8 +3691,9 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         console.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(2, 0))
         hint = {"bg": bg, "fg": C["subtext0"], "font": (FONT, 9), "anchor": "w",
                 "justify": "left", "wraplength": 250}
-        tk.Label(console, text="The monitor choice applies in full screen. Shift+F11 switches "
-                               "in and out.", **hint).pack(fill="x", pady=(2, 0))
+        if not IS_MAC:
+            tk.Label(console, text="The monitor choice applies in full screen. Shift+F11 switches "
+                                   "in and out.", **hint).pack(fill="x", pady=(2, 0))
         self._memory_hint = tk.Label(console, **hint)
         self._memory_hint.pack(fill="x", pady=(6, 0))
 
@@ -3522,6 +3960,10 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         if key == "F5":
             self._refresh_vms()
             return "break"
+        command = IS_MAC and bool(event.state & 0x8)
+        if command and key in ("f", "F") and self._popup is None:
+            self.search_entry.focus_set()
+            return "break"
         if isinstance(focus, (tk.Entry, ttk.Entry, tk.Text)):
             if focus is getattr(self, "search_entry", None) and key in (
                     "Escape", "Return", "KP_Enter", "Down"):
@@ -3544,7 +3986,16 @@ class ProxmoxSpiceManagerBase(tk.Tk):
             "r": self._reboot_vm,
             "p": self._show_snapshots,
         }
-        if ctrl:
+        if command:
+            # Caps Lock and Shift both send a capital, so Shift is read by itself
+            shift = bool(event.state & 0x1)
+            action = {("s", False): self._start_vm, ("s", True): self._shutdown_vm,
+                      ("r", False): self._reboot_vm, ("p", False): self._show_snapshots,
+                      }.get((key.lower(), shift))
+            if action:
+                action()
+                return "break"
+        if ctrl or command:
             if key == "period":
                 self._stop_vm()
                 return "break"
@@ -3565,12 +4016,6 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for widget in self._cluster_frame.winfo_children():
             widget.destroy()
         for idx, cluster in enumerate(self.config_data.get("clusters", [])):
-            selected = idx == self._cluster_idx
-            bg = C["surface0"] if selected else C["crust"]
-            row = tk.Frame(self._cluster_frame, bg=bg, cursor="hand2")
-            row.pack(fill="x", pady=1)
-            tk.Frame(row, bg=C["accent"] if selected else bg, width=3).pack(
-                side="left", fill="y", pady=8)
             online = self._cluster_status.get(cluster["name"])
             if online is None:
                 dot_color, count = C["surface2"], ""
@@ -3578,6 +4023,15 @@ class ProxmoxSpiceManagerBase(tk.Tk):
                 dot_color, count = C["green"], str(online[1])
             else:
                 dot_color, count = C["overlay0"], "offline"
+            if IS_MAC:
+                self._mac_cluster_row(idx, cluster, dot_color, count)
+                continue
+            selected = idx == self._cluster_idx
+            bg = C["surface0"] if selected else C["crust"]
+            row = tk.Frame(self._cluster_frame, bg=bg, cursor="hand2")
+            row.pack(fill="x", pady=1)
+            tk.Frame(row, bg=C["accent"] if selected else bg, width=3).pack(
+                side="left", fill="y", pady=8)
             dot = tk.Canvas(row, width=8, height=8, bg=bg, highlightthickness=0)
             dot.create_oval(0, 0, 7, 7, fill=dot_color, outline="")
             dot.pack(side="left", padx=(8, 10))
@@ -4410,6 +4864,28 @@ REQUIRED_DEPS = {
 }
 
 
+if IS_MAC:
+    REQUIRED_DEPS = {
+        "Spice Client": {
+            "cmd": "remote-viewer",  # check_deps asks find_viewer(), which looks for the app
+            "desc": "Shows a VM's console. Free and open source",
+            "url": "https://github.com/nlink-jp/spice-client/releases/latest",
+            "steps": "1.  Click Download. On the page that opens, get the file ending in .zip.\n"
+                     "2.  Open the .zip, then drag Spice Client into your Applications folder.\n"
+                     "3.  Come back here and click Re-check.",
+            "install": "With Homebrew instead: paste this into Terminal, then click Re-check.",
+            "brew": "brew install --cask nlink-jp/tap/spice-client",
+        },
+        "keyring": {
+            "module": "keyring",
+            "desc": "Keeps passwords in the Mac's Keychain",
+            "url": f"{REPO_URL}/releases",
+            "steps": "This comes with SPICE Manager. Install SPICE Manager again to put it back.",
+            "install": "",
+        },
+    }
+
+
 # ─── System Helpers ───────────────────────────────────────────────────────────
 def _can_sudo() -> bool:
     if not shutil.which("sudo"):
@@ -4439,6 +4915,8 @@ def detect_pkg_manager() -> str | None:
 
 
 def get_install_cmd(dep_info: dict[str, str], fallback_name: str) -> str:
+    if "install" in dep_info:
+        return dep_info["install"]
     mgr = detect_pkg_manager()
     if not mgr:
         return f"# Install '{fallback_name}' using your package manager"
@@ -4566,7 +5044,7 @@ class IconPickerDialog(tk.Toplevel):
         main = tk.Frame(self, bg=C["base"], padx=24, pady=16)
         main.pack(fill="both", expand=True)
 
-        lbl = {"bg": C["base"], "fg": C["subtext0"], "font": ("sans-serif", 9)}
+        lbl = {"bg": C["base"], "fg": C["subtext0"], "font": (FONT, 9)}
         tk.Label(main, text="SYSTEM ICONS", **lbl).pack(anchor="w", pady=(0, 8))
 
         icon_grid = tk.Frame(main, bg=C["base"])
@@ -4581,7 +5059,7 @@ class IconPickerDialog(tk.Toplevel):
                 frame, text=f"  {label}", variable=self.icon_var,
                 value=icon_name, bg=C["base"], fg=C["text"],
                 selectcolor=C["surface0"], activebackground=C["base"],
-                activeforeground=C["text"], font=("sans-serif", 10), anchor="w",
+                activeforeground=C["text"], font=(FONT, 10), anchor="w",
             ).pack(side="left")
         icon_grid.columnconfigure(0, weight=1)
         icon_grid.columnconfigure(1, weight=1)
@@ -4597,14 +5075,14 @@ class IconPickerDialog(tk.Toplevel):
             custom_frame, text="  Use custom icon file",
             variable=self.custom_var, bg=C["base"], fg=C["text"],
             selectcolor=C["surface0"], activebackground=C["base"],
-            activeforeground=C["text"], font=("sans-serif", 10),
+            activeforeground=C["text"], font=(FONT, 10),
             command=self._toggle_custom,
         ).pack(side="left")
 
         self.custom_path_frame = tk.Frame(main, bg=C["base"])
         entry_cfg = {
             "bg": C["surface0"], "fg": C["text"], "insertbackground": C["text"],
-            "relief": "flat", "font": ("monospace", 10), "highlightthickness": 1,
+            "relief": "flat", "font": (MONO, 10), "highlightthickness": 1,
             "highlightcolor": C["blue"], "highlightbackground": C["surface1"],
         }
 
@@ -4617,16 +5095,16 @@ class IconPickerDialog(tk.Toplevel):
         HoverButton(
             path_row, text=" Browse ", command=self._browse_icon,
             bg=C["surface0"], fg=C["subtext0"], relief="flat", padx=12, pady=4,
-            hover_bg=C["surface1"], hover_fg=C["text"], font=("sans-serif", 9),
+            hover_bg=C["surface1"], hover_fg=C["text"], font=(FONT, 9),
         ).pack(side="right")
 
         tk.Label(
             self.custom_path_frame, text="PNG, SVG, or ICO file",
-            bg=C["base"], fg=C["overlay0"], font=("sans-serif", 8),
+            bg=C["base"], fg=C["overlay0"], font=(FONT, 8),
         ).pack(anchor="w")
         self.preview_label = tk.Label(
             self.custom_path_frame, text="", bg=C["base"],
-            fg=C["overlay0"], font=("sans-serif", 9),
+            fg=C["overlay0"], font=(FONT, 9),
         )
         self.preview_label.pack(anchor="w", pady=(4, 0))
 
@@ -4635,13 +5113,13 @@ class IconPickerDialog(tk.Toplevel):
         HoverButton(
             btn_frame, text="Cancel", command=self._cancel,
             bg=C["surface1"], fg=C["text"], relief="flat", padx=18, pady=6,
-            hover_bg=C["surface2"], font=("sans-serif", 10),
+            hover_bg=C["surface2"], font=(FONT, 10),
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             btn_frame, text="  Install  ", command=self._confirm,
             bg=C["green"], fg=C["on_green"], relief="flat", padx=18, pady=6,
             hover_bg=C["teal"], hover_fg=C["on_teal"],
-            font=("sans-serif", 10, "bold"),
+            font=(FONT, 10, "bold"),
         ).pack(side="right")
 
         self.wait_window()
@@ -4703,24 +5181,25 @@ class PrereqDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self._cancel)
         self.focus_force()
 
-        tk.Frame(self, bg=C["peach"], height=3).pack(fill="x")
+        tk.Frame(self, bg=C["accent"] if IS_MAC else C["peach"], height=3).pack(fill="x")
 
         main = tk.Frame(self, bg=C["base"], padx=28, pady=20)
         main.pack(fill="both", expand=True)
 
         tk.Label(
             main, text="Welcome to Proxmox SPICE Manager",
-            bg=C["base"], fg=C["text"], font=("sans-serif", 13, "bold"),
+            bg=C["base"], fg=C["text"], font=(FONT, 13, "bold"),
         ).pack(anchor="w", pady=(0, 4))
         tk.Label(
             main,
-            text="Some required tools are missing. Install them to continue.",
-            bg=C["base"], fg=C["subtext0"], font=("sans-serif", 10),
+            text="Something it needs is missing. Follow the steps below to continue." if IS_MAC
+            else "Some required tools are missing. Install them to continue.",
+            bg=C["base"], fg=C["subtext0"], font=(FONT, 10),
         ).pack(anchor="w", pady=(0, 20))
 
         tk.Label(
             main, text="DEPENDENCIES", bg=C["base"], fg=C["overlay0"],
-            font=("sans-serif", 8, "bold"),
+            font=(FONT, 8, "bold"),
         ).pack(anchor="w", pady=(0, 8))
 
         mgr = detect_pkg_manager()
@@ -4742,46 +5221,56 @@ class PrereqDialog(tk.Toplevel):
 
             tk.Label(
                 header_row, text=status_icon, bg=C["surface0"],
-                fg=status_color, font=("sans-serif", 12, "bold"),
+                fg=status_color, font=(FONT, 12, "bold"),
             ).pack(side="left", padx=(0, 8))
             tk.Label(
                 header_row, text=name, bg=C["surface0"], fg=C["text"],
-                font=("sans-serif", 10, "bold"),
+                font=(FONT, 10, "bold"),
             ).pack(side="left")
 
             status_text = "Installed" if found else "Not found"
             tk.Label(
                 header_row, text=f"  —  {status_text}", bg=C["surface0"],
-                fg=status_color, font=("sans-serif", 9),
+                fg=status_color, font=(FONT, 9),
             ).pack(side="left")
 
             tk.Label(
                 left, text=info["desc"], bg=C["surface0"], fg=C["subtext0"],
-                font=("sans-serif", 9),
+                font=(FONT, 9),
             ).pack(anchor="w", padx=(28, 0))
 
             if not found:
                 pkg = info.get(f"pkg_{mgr}", name) if mgr else name
                 missing_pkgs.append(pkg)
 
+                if "steps" in info:
+                    tk.Label(left, text=info["steps"], bg=C["surface0"], fg=C["text"], font=(FONT, 10),
+                             justify="left").pack(anchor="w", padx=(28, 0), pady=(8, 4))
                 install_frame = tk.Frame(left, bg=C["surface0"])
                 install_frame.pack(anchor="w", padx=(28, 0), pady=(4, 0))
                 install_cmd = get_install_cmd(info, name)
 
                 HoverButton(
-                    install_frame, text=f"  ⬇  Install {pkg}  ",
-                    command=lambda p=[pkg]: self._install_pkg(p),
-                    bg=C["peach"], fg=C["on_peach"], relief="flat", padx=10, pady=3,
-                    hover_bg=C["yellow"], hover_fg=C["on_yellow"],
-                    font=("sans-serif", 9, "bold"),
+                    install_frame, text="Download" if IS_MAC else f"  ⬇  Install {pkg}  ",
+                    command=(lambda u=info["url"]: webbrowser.open(u)) if IS_MAC
+                    else lambda p=[pkg]: self._install_pkg(p),
+                    bg=C["accent"] if IS_MAC else C["peach"],
+                    fg=C["on_accent"] if IS_MAC else C["on_peach"], relief="flat", padx=10, pady=3,
+                    hover_bg=C["sapphire"] if IS_MAC else C["yellow"],
+                    hover_fg=C["on_sapphire"] if IS_MAC else C["on_yellow"],
+                    font=(FONT, 9, "bold"),
                 ).pack(side="left")
 
+                if IS_MAC:
+                    if "brew" in info:
+                        self._add_homebrew(left, install_cmd, info["brew"])
+                    continue
                 tk.Label(
                     install_frame, text=f"  {install_cmd}",
-                    bg=C["surface0"], fg=C["overlay0"], font=("monospace", 8),
+                    bg=C["surface0"], fg=C["overlay0"], font=(MONO, 8),
                 ).pack(side="left", padx=(8, 0))
 
-        if len(missing_pkgs) > 1:
+        if len(missing_pkgs) > 1 and not IS_MAC:
             tk.Frame(main, bg=C["surface0"], height=1).pack(
                 fill="x", pady=(12, 12)
             )
@@ -4791,7 +5280,7 @@ class PrereqDialog(tk.Toplevel):
                 command=lambda p=list(missing_pkgs): self._install_pkg(p),
                 bg=C["peach"], fg=C["on_peach"], relief="flat", padx=14, pady=8,
                 hover_bg=C["yellow"], hover_fg=C["on_yellow"],
-                font=("sans-serif", 10, "bold"),
+                font=(FONT, 10, "bold"),
             ).pack(fill="x", pady=(0, 4))
 
         prereq_btn_frame = tk.Frame(main, bg=C["base"])
@@ -4800,17 +5289,35 @@ class PrereqDialog(tk.Toplevel):
         HoverButton(
             prereq_btn_frame, text="Quit", command=self._cancel,
             bg=C["surface1"], fg=C["text"], relief="flat", padx=18, pady=6,
-            hover_bg=C["surface2"], font=("sans-serif", 10),
+            hover_bg=C["surface2"], font=(FONT, 10),
         ).pack(side="right", padx=(8, 0))
         HoverButton(
             prereq_btn_frame, text="  Re-check  ",
             command=self._recheck,
             bg=C["blue"], fg=C["on_blue"], relief="flat", padx=18, pady=6,
             hover_bg=C["sapphire"], hover_fg=C["on_sapphire"],
-            font=("sans-serif", 10, "bold"),
+            font=(FONT, 10, "bold"),
         ).pack(side="right")
 
         self.wait_window()
+
+    def _add_homebrew(self, parent, text, command):
+        """Mac: the Homebrew way to install, with its command and a Copy button."""
+        bg = C["surface0"]
+        tk.Label(parent, text=text, bg=bg, fg=C["text"], font=(FONT, 10)).pack(
+            anchor="w", padx=(28, 0), pady=(12, 4))
+        row = tk.Frame(parent, bg=bg)
+        row.pack(anchor="w", padx=(28, 0))
+
+        def copy():
+            self.clipboard_clear()
+            self.clipboard_append(command)
+            button.set_text("Copied")
+        button = HoverButton(row, text="Copied", command=copy, bg=C["surface1"], fg=C["text"],
+                             hover_bg=C["surface2"], padx=10, pady=3, font=(FONT, 9))
+        button.set_text("Copy")
+        button.pack(side="left")
+        tk.Label(row, text=command, bg=bg, fg=C["subtext0"], font=(MONO, 9)).pack(side="left", padx=(8, 0))
 
     def _launch_terminal(self, cmd):
         terminals = [
@@ -4958,7 +5465,8 @@ class ProxmoxSpiceManager(ProxmoxSpiceManagerBase):
         all_ok, results = check_deps()
         if all_ok:
             messagebox.showinfo(
-                "All Good", "All prerequisites are installed.", parent=self
+                "All Good", "Everything is installed, including Spice Client." if IS_MAC
+                else "All prerequisites are installed.", parent=self
             )
         else:
             dlg = PrereqDialog(self, REQUIRED_DEPS, results)
@@ -4967,6 +5475,8 @@ class ProxmoxSpiceManager(ProxmoxSpiceManagerBase):
                 save_config(self.config_data)
 
     def _platform_menu_entries(self):
+        if IS_MAC:  # .desktop files are a Linux thing
+            return []
         return [
             ("Install to app menu…", self._install_to_app_menu),
             ("Export .desktop for selected VM…", self._export_desktop),

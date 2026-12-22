@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: SPICE Manager
-description: Desktop console launcher for Proxmox VE, one look on Windows (WPF) and Linux (Tk).
+description: Desktop console launcher for Proxmox VE, one look on Windows (WPF) and Linux (Tk), and a Mac look of its own.
 colors:
   primary: "#fab387"
   on-primary: "#1a1a1a"
@@ -155,6 +155,7 @@ A launcher for people who run their own Proxmox VE servers: a home lab, a small 
 They open it many times a day, pick a VM and get its console. Dense, calm, keyboard-first:
 a VM list you read at a glance, one accent colour for the action that matters, nothing decorative.
 The Windows app (WPF) and the Linux app (Tk) must look and act alike; a change to one is carried to the other.
+The Mac app is the Linux app's code with its own look (see Mac below): same colours, columns, words and actions.
 
 ## Colors
 
@@ -163,7 +164,7 @@ The full palette of all five themes (Catppuccin Mocha, Catppuccin Latte, Nord, D
 lives in code, slot for slot the same in both apps: `THEMES` in `proxmox-spice-manager.py` and `windows/Models/Theme.cs`.
 Code refers to slots (`base`, `surface0`, `peach`), never to hex values.
 
-- **Accent (`primary`)**: a slot the user picks (Orange = `peach` by default, Blue, Teal, Green, Purple, Red, Yellow), taken from the active theme.
+- **Accent (`primary`)**: a slot the user picks (Orange = `peach` by default, `blue` on a Mac, Teal, Green, Purple, Red, Yellow), taken from the active theme.
   Text on the accent is `on-primary`: near-black `#1a1a1a` or white, whichever contrasts more (`on_accent()`).
 - **Surfaces, darkest to lightest**: window `crust` → panel `mantle` (inspector, popups, search) → page `base` → card `surface0` (VM rows, chips) → raised `surface1` (node bands, badges, borders) → `surface2` (key-cap borders).
 - **Text**: `text` for names and values, `subtext0` for labels and secondary lines, `subtext1` for data in rows, `overlay1` for placeholders and empty states.
@@ -217,10 +218,25 @@ Hover changes background only, immediately. Popups fade in (WPF default). No oth
 - **Inspector choice row** (Notes, Monitor): label in `subtext0`, value box on `base` with a `surface1` border and a chevron, opening a popup menu.
 - **Problem dialog** (console address unreachable): what was attempted, the address in monospace bold, the problem in `subtext0`, then what to do; the main button is the fix.
 
+## Mac
+
+Everything above holds unless this section says otherwise. In code: `IS_MAC`, `MacVmList`, `RoundButton`,
+`SegmentedControl`, `SlimScrollbar`.
+
+- **Window**: the sidebar runs to the top, under the close button; no title text. Sidebar and inspector `mantle`, page `base`, 1px `surface0` lines between them, no card border.
+- **VM list**: each node's VMs form one rounded group (`surface0`; `mantle` in light themes) with thin lines between rows. The node's name is plain text above it. A dot replaces the OS badge, and the OS is named in the detail line. No column headings: the Sort menu does that.
+- **Accent**: the selected row is tinted with 24% accent. Only its Connect button is filled; the other rows' buttons are neutral. Text on the tint goes through `legible()`.
+- **Filter**: All / Running / Stopped is one segmented control beside the search box. It moves to the list's own row when the window is narrow.
+- **Buttons** are drawn rounded and without borders, in dialogs too: macOS ignores the colours given to Tk's own buttons.
+- **Shortcuts** are written the Mac way (⌘F, ⇧⌘S) without key caps. The single letters still work.
+- **Fonts**: the system font and Menlo.
+- **Not shown**: choices that do nothing there. Spice Client has no monitor setting, and `.desktop` files are for Linux.
+- **App icon** (all platforms): a white monitor with a blue screen on a graphite tile. It is the one place with gradients.
+
 ## Do's and Don'ts
 
 - Do use theme slots in code; never a raw hex in a component.
-- Do build every UI change in both apps in the same commit, and screenshot both (`tools/screenshots/run.sh`).
+- Do build every UI change in both apps in the same commit, and screenshot both (`tools/screenshots/run.sh`). A change to the Mac look alone stays on the Mac.
 - Do keep one accent-filled control per view.
 - Do keep text at 4.5:1 or more in every theme; new text uses a slot the contrast rule covers.
 - Don't add gradients, glass/blur, or shadows beyond the popup shadow.

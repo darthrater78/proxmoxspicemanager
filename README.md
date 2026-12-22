@@ -4,7 +4,7 @@ Open SPICE consoles to your Proxmox VE virtual machines from a desktop app, with
 
 Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a native window instead: smoother for everyday desktop use, with a shared clipboard, a display that resizes with the window, sound, USB redirection and multiple monitors. It's meant for VMs running a desktop operating system; use SSH for headless servers. See [SPICE or noVNC?](proxmox-setup.md#spice-or-novnc)
 
-![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue)
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **Current version: 2026.12.08** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.08) · [Changelog](CHANGELOG.md)
@@ -23,6 +23,21 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
    - Linux: `proxmox-spice-manager.py` → walkthrough in [linux-setup.md](linux-setup.md)
 
 Both apps share one version, and every release carries both files.
+
+### On a Mac
+
+Needs a Mac with Apple silicon and macOS 26 or later. There is no Mac download in Releases yet, so build the installer from this repository first. No admin rights or paid developer account needed.
+
+1. **Install SPICE Manager.** In Terminal, in this repository's folder:
+   ```bash
+   bash scripts/build-mac.sh
+   bash dist/setup-proxmox-spice-manager-macos.sh
+   ```
+   It goes into the Applications folder in your home folder, with its own copy of Python.
+2. **Install [Spice Client](https://github.com/nlink-jp/spice-client/releases/latest)**, the free app that shows the consoles (instead of `remote-viewer`). Download the `.zip`, open it, and drag Spice Client into Applications. Or with Homebrew: `brew install --cask nlink-jp/tap/spice-client`
+3. **Open Proxmox SPICE Manager** from Spotlight. If Spice Client is missing, it shows these steps; click **Re-check** once it's there. Later, the same check is under Settings → Check prerequisites.
+
+On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches. You can't choose the full-screen monitor, because Spice Client has no such setting.
 
 ## Features
 
@@ -76,7 +91,7 @@ Screenshots use mock clusters; [`tools/screenshots/`](tools/screenshots/README.m
 
 ## Security
 
-- **Token secrets** are kept in the OS keyring on Linux (GNOME Keyring, KDE Wallet, …), and encrypted with DPAPI on Windows, which only your Windows account can decrypt. Neither app writes a secret to its config file in plain text.
+- **Token secrets** are kept in the OS keyring on Linux (GNOME Keyring, KDE Wallet, …), in the login Keychain on a Mac, and encrypted with DPAPI on Windows, which only your Windows account can decrypt. Neither app writes a secret to its config file in plain text.
 - **Passwords** are never saved. The app asks when it connects, keeps Proxmox's login ticket in memory, and renews it every hour.
 - **Certificates:** one signed by a CA your system trusts just works. Proxmox's self-signed certificate is shown with its SHA-256 fingerprint the first time; compare it with Node → System → Certificates in Proxmox, confirm, and the app pins it for that cluster, like an SSH host key. A different certificate later brings up a warning before anything is sent. Plain `http://` hosts are refused.
 - **Export files** contain secrets in plain text. Keep them safe and delete them once imported.
@@ -113,7 +128,7 @@ How the apps were built with regard to security, in statements you can check aga
   - *Debug log* (off each time the app starts, so it never stays on after the app closes): events and timings, never secrets, tickets or passwords. *Open log folder* shows where it is; *Clear debug log* deletes it.
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
 - **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
-- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is Spice Client, found only in `/Applications` or `~/Applications` and started with `/usr/bin/open`; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors.
+- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is Spice Client, found only in `/Applications` or `~/Applications` and started with `/usr/bin/open`; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors; on a Mac the app asks macOS itself.
 - **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
 
 **Changes** (newest first)
