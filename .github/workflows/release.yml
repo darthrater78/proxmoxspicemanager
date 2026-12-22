@@ -23,6 +23,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +47,10 @@ jobs:
             exit 1
           fi
 
+      # Its builds are what gets released. Pull request runs don't count: they build a merge
+      # preview, not this commit.
       - name: Require a passing CI run for this commit
+        id: ci
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -56,17 +61,19 @@ jobs:
           while true; do
             runs=$(gh api \
               "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=100" \
-              --jq '.workflow_runs[] | "\(.status) \(.conclusion) \(.html_url)"')
+              --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")
+                    | "\(.status) \(.conclusion) \(.id) \(.html_url)"')
 
             if [ -z "$runs" ]; then
               echo "::error::CI has never run for ${SHA}, so nothing has tested this commit."
-              echo "Push the branch so CI runs on it, or dispatch it by hand" >&2
-              echo "(Actions -> CI -> Run workflow), then re-tag." >&2
+              echo "Run it by hand (Actions -> CI -> Run workflow), then re-run this job." >&2
               exit 1
             fi
 
-            if printf '%s\n' "$runs" | awk '$2 == "success" { hit = 1 } END { exit !hit }'; then
+            passed=$(printf '%s\n' "$runs" | awk '$2 == "success" && !id { id = $3 } END { print id }')
+            if [ -n "$passed" ]; then
               echo "CI passed for ${SHA}."
+              echo "run=$passed" >> "$GITHUB_OUTPUT"
               exit 0
             fi
 
@@ -85,33 +92,14 @@ jobs:
             sleep 20
           done
 
-  # The Mac installer can only be built on a Mac; the release job publishes it
-  mac:
-    needs: gate
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build
-        run: bash scripts/build-mac.sh
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mac-installer
-          path: dist/setup-proxmox-spice-manager-macos.sh
-          if-no-files-found: error
-          retention-days: 1
-
   release:
-    needs: [gate, mac]
-    runs-on: windows-latest
-    timeout-minutes: 20
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     # The repo's "release" environment only lets v* tags deploy (Settings → Environments)
     environment: release
     permissions:
+      actions: read         # fetch CI's builds
       contents: write       # create the release
       id-token: write       # sign the provenance attestation
       attestations: write   # store the provenance attestation
@@ -140,25 +128,27 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Build
-        run: bash scripts/build.sh
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: mac-installer
-          path: dist
+      # The exe CI built from this same commit, not a new build of it
+      - name: Fetch the Windows exe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ needs.gate.outputs.run }}
+        run: |
+          set -euo pipefail
+          if ! gh run download "$RUN" --repo "$REPO" --dir dist --name "Proxmox-SPICE-Manager-$SHA"; then
+            echo "::error::CI run $RUN has no build for $SHA (documentation only, or older than 14 days). Run CI by hand on it, then re-run this workflow."
+            exit 1
+          fi
 
       - name: Stage release files
         run: |
           set -euo pipefail
           mkdir release
-          cp dist/Proxmox-SPICE-Manager.exe dist/setup-proxmox-spice-manager-macos.sh proxmox-spice-manager.py release/
+          cp dist/Proxmox-SPICE-Manager.exe proxmox-spice-manager.py release/
           cd release
-          sha256sum Proxmox-SPICE-Manager.exe setup-proxmox-spice-manager-macos.sh proxmox-spice-manager.py > SHA256SUMS
+          sha256sum Proxmox-SPICE-Manager.exe proxmox-spice-manager.py > SHA256SUMS
           cat SHA256SUMS
 
       - name: Attest build provenance
@@ -166,7 +156,6 @@ jobs:
         with:
           subject-path: |
             release/Proxmox-SPICE-Manager.exe
-            release/setup-proxmox-spice-manager-macos.sh
             release/proxmox-spice-manager.py
 
       - name: Extract release notes
@@ -184,7 +173,9 @@ jobs:
             echo "Release ${GITHUB_REF_NAME}" > release-notes.md
           fi
 
-      - name: Create GitHub release
+      # A draft: scripts/release-mac.sh adds the Mac installer, built and tested on a Mac of ours,
+      # and publishes it; mac-backup.yml does that on GitHub's Mac when ours isn't available
+      - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -193,9 +184,8 @@ jobs:
           case "$GITHUB_REF_NAME" in
             *-dev.*|*-alpha.*|*-beta.*|*-rc.*) prerelease=(--prerelease) ;;
           esac
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             release/Proxmox-SPICE-Manager.exe \
-            release/setup-proxmox-spice-manager-macos.sh \
             release/proxmox-spice-manager.py \
             release/SHA256SUMS \
             --title "$GITHUB_REF_NAME" \
@@ -209,7 +199,7 @@ jobs:
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort | tr '\n' ' ')"
           echo "Assets: $assets"
-          expected="$(printf '%s\n' Proxmox-SPICE-Manager.exe SHA256SUMS setup-proxmox-spice-manager-macos.sh proxmox-spice-manager.py | sort | tr '\n' ' ')"
+          expected="$(printf '%s\n' Proxmox-SPICE-Manager.exe SHA256SUMS proxmox-spice-manager.py | sort | tr '\n' ' ')"
           if [ "$assets" != "$expected" ]; then
             echo "::error::Release assets are '$assets', expected '$expected'."
             exit 1

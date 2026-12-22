@@ -118,13 +118,12 @@ A pinned certificate shows in Edit Cluster, with Forget to clear it:
 
 ### Verifying a download
 
-Releases are built by GitHub Actions from the tagged commit. Check a download against `SHA256SUMS`, or its build provenance with the [GitHub CLI](https://cli.github.com/):
+GitHub Actions builds the Windows app from the tagged commit; the Mac installer is built and tested on the maintainer's Mac, or by GitHub when that isn't available. Check any download against `SHA256SUMS`, and the Windows and Linux ones' build provenance with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing    # on a Mac: shasum -a 256 -c SHA256SUMS --ignore-missing
 gh attestation verify Proxmox-SPICE-Manager.exe -R darthrater78/proxmoxspicemanager
 gh attestation verify proxmox-spice-manager.py -R darthrater78/proxmoxspicemanager
-gh attestation verify setup-proxmox-spice-manager-macos.sh -R darthrater78/proxmoxspicemanager
 ```
 
 ## Security architecture
@@ -144,7 +143,7 @@ How the apps were built with regard to security, in statements you can check aga
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
 - **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
 - **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is the one inside the app (or else Spice Client in `/Applications` or `~/Applications`), started with `/usr/bin/open`; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. That viewer shares the clipboard by default, and only while its window has focus. Its "Don't ask again" remembers a server's address together with its certificate authority, so a file naming the same address with another authority is still shown first. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors; on a Mac the app asks macOS itself.
-- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). The Mac installer downloads a private Python and keyring over HTTPS, each checked against a pinned checksum, and carries the viewer, built from a pinned commit of Spice Client plus the patch in this repository. The Mac app is not signed with an Apple developer certificate: the installer puts it together on your Mac. Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
+- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). The Mac installer downloads a private Python and keyring over HTTPS, each checked against a pinned checksum, and carries the viewer, built from a pinned commit of Spice Client plus the patch in this repository. The Mac app is not signed with an Apple developer certificate: the installer puts it together on your Mac. That installer is built and tested on the maintainer's Mac (or, as a backup, by GitHub), and `scripts/release-mac.sh` uploads it only if the files in it match the tagged commit; it is listed in SHA256SUMS but has no build provenance. The rest of a release is built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
 
 **Changes** (newest first)
 
@@ -195,4 +194,4 @@ bash scripts/build-mac.sh    # Mac installer into dist/ (needs a Mac, see On a M
 - `scripts/`: the checks and build, used by CI and locally
 - `tools/screenshots/`: renders both apps with mock data
 
-The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.
+The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. GitHub makes a draft release; `bash scripts/release-mac.sh vX.Y.Z` on a Mac adds the Mac installer from `dist/` and publishes it. Without a Mac at hand, `gh workflow run mac-backup.yml --ref vX.Y.Z` has GitHub build it instead. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.

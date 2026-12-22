@@ -1,0 +1,68 @@
+name: Mac installer (backup)
+
+# Only for when no Mac of ours is available: builds the Mac installer on GitHub's Mac, adds it to
+# the draft release and publishes that. Started by hand, on the release's tag:
+#   gh workflow run mac-backup.yml --ref v2026.12.22
+# The usual way is scripts/release-mac.sh on our own Mac.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-backup-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref_type == 'tag'
+    runs-on: macos-26   # Apple silicon, with a macOS 26 SDK
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: bash scripts/build-mac.sh
+
+      - name: Install it
+        run: |
+          set -euo pipefail
+          bash dist/setup-proxmox-spice-manager-macos.sh
+          "$HOME/Applications/Proxmox SPICE Manager.app/Contents/Helpers/Proxmox SPICE Viewer.app/Contents/MacOS/SpiceClient" --version
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-installer
+          path: |
+            dist/setup-proxmox-spice-manager-macos.sh
+            dist/mac-viewer.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: write   # add the installer and publish the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-installer
+          path: dist
+
+      - name: Add it to the draft release and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          touch dist/*   # the script wants them newer than the sources; the build job just made them
+          bash scripts/release-mac.sh "$GITHUB_REF_NAME"
