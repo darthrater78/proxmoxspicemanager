@@ -2,6 +2,7 @@
 # Installs or updates Proxmox SPICE Manager for the current user, as one app in ~/Applications.
 # No admin rights, no Homebrew, no Python needed. Run it in Terminal as yourself:
 #   bash setup-proxmox-spice-manager-macos.sh
+# The viewer that shows the consoles is inside the app.
 # To uninstall, drag the app to the Trash. Settings stay in ~/.config/proxmox-spice.
 #
 # The app is put together here, on this Mac, instead of being downloaded ready-made. That is why
@@ -24,14 +25,16 @@ bundle_id() { /usr/bin/plutil -extract CFBundleIdentifier raw "$1/Contents/Info.
 
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then die "This app is for Macs with Apple silicon."; fi
 [ "$(id -u)" -ne 0 ] || die "Run it as yourself, not with sudo: the app goes in your own Applications folder."
-[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || die "Spice Client, which shows the consoles, needs macOS 26 or newer."
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || die "The viewer that shows the consoles needs macOS 26 or newer."
 if [ -e "$APP" ] || [ -L "$APP" ]; then
   if [ -L "$APP" ] || [ "$(bundle_id "$APP")" != "$BUNDLE_ID" ]; then
     die "There is already something else named $APP_NAME in $FOLDER. Move it away, then try again."
   fi
 fi
-case "$(ps -axo command=)" in *"$APP/Contents/MacOS/python"*) running=1 ;; *) running=0 ;; esac
-if [ "$running" = 1 ]; then die "$APP_NAME is open. Quit it, then try again."; fi
+case "$(ps -axo command=)" in
+  *"$APP/Contents/MacOS/python"*) die "$APP_NAME is open. Quit it, then try again." ;;
+  *"$APP/Contents/Helpers/"*) die "A console is open. Close it, then try again." ;;
+esac
 
 umask 077
 mkdir -p "$FOLDER"
@@ -56,6 +59,11 @@ import base64, io, sys, tarfile
 with tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())), mode="r:gz") as t:
     t.extractall(sys.argv[1], filter="data")
 ' "$new/Resources/app" || die "Couldn't unpack the app. Download the installer again. Nothing was changed."
+
+mkdir "$new/Helpers"
+tar -xzf "$new/Resources/app/mac-viewer.tar.gz" -C "$new/Helpers" || die "Couldn't unpack the viewer. Nothing was changed."
+rm "$new/Resources/app/mac-viewer.tar.gz"
+codesign --verify --deep --strict "$new/Helpers/Proxmox SPICE Viewer.app" || die "The viewer is damaged. Download the installer again. Nothing was changed."
 
 echo "Installing Keychain support..."
 "$py" -I -m pip install --quiet --disable-pip-version-check --no-input --no-cache-dir --no-warn-script-location --require-hashes \
@@ -96,13 +104,6 @@ if ! mv "$tmp/$APP_NAME.app" "$APP"; then
   die "Couldn't put the app in $FOLDER."
 fi
 echo "Installed. Open $APP_NAME from Spotlight, or from the Applications folder in your home folder."
-if [ ! -d "/Applications/Spice Client.app" ] && [ ! -d "$HOME/Applications/Spice Client.app" ]; then
-  echo
-  echo "One more thing: consoles open in Spice Client, which isn't installed yet. With Homebrew:"
-  echo "  brew install --cask nlink-jp/tap/spice-client"
-  echo "Or download the .zip from https://github.com/nlink-jp/spice-client/releases/latest,"
-  echo "open it, and drag Spice Client into Applications."
-fi
 exit 0
 # shellcheck disable=SC2317  # not a command: bash never reads past exit
 __PAYLOAD__

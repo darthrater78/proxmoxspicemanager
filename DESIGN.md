@@ -230,7 +230,7 @@ Everything above holds unless this section says otherwise. In code: `IS_MAC`, `M
 - **Buttons** are drawn rounded and without borders, in dialogs too: macOS ignores the colours given to Tk's own buttons.
 - **Shortcuts** are written the Mac way (⌘F, ⇧⌘S) without key caps. The single letters still work.
 - **Fonts**: the system font and Menlo.
-- **Not shown**: choices that do nothing there. Spice Client has no monitor setting, and `.desktop` files are for Linux.
+- **Not shown**: choices that do nothing there. `.desktop` files are for Linux, and the monitor choice needs our own viewer (`can_pick_monitor()`).
 - **App icon** (all platforms): a white monitor with a blue screen on a graphite tile. It is the one place with gradients.
 
 ## Do's and Don'ts

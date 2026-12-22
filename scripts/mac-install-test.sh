@@ -23,12 +23,17 @@ wait_for() {   # wait_for WHAT COMMAND...: up to 30 seconds
 is_open() { [ -n "$(pid)" ] && [ -e "$config/.instance.lock" ]; }
 is_ready() { [ -n "$(pid)" ] && [ -s "$config/connections.json" ]; }   # saved once nothing is missing
 is_closed() { [ -z "$(pid)" ]; }
+# macOS can refuse to open an app that closed a moment ago
+open_app() { for _ in 1 2 3; do open "$app" && return; sleep 1; done; fail "macOS doesn't open it"; }
 
 said="$(bash "$installer")"
 [ -x "$python" ] || fail "no app"
 ok "installed"
-grep -q "Spice Client, which isn't installed yet" <<<"$said" || fail "it doesn't say that Spice Client is missing"
-ok "it says that Spice Client is missing"
+grep -q "^Installed" <<<"$said" || fail "it doesn't say that it is done"
+viewer="$app/Contents/Helpers/Proxmox SPICE Viewer.app"
+codesign --verify --deep --strict "$viewer" || fail "the viewer's signature"
+"$viewer/Contents/MacOS/SpiceClient" --smoke-test >/dev/null 2>&1 || fail "the viewer doesn't start"
+ok "the viewer is inside, starts and quits"
 grep -qxF "APP_VERSION = \"$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")\"" \
   "$app/Contents/Resources/app/proxmox-spice-manager.py" || fail "the app and its Info.plist name different versions"
 ok "one version"
@@ -43,20 +48,19 @@ keyring.delete_password("proxmox-spice-manager-test", "a cluster")
 P
 ok "a secret goes into the Keychain and comes back"
 
-open "$app"
+mv "$viewer" "$HOME/moved.app"
+open_app
 wait_for "it opens like any app" is_open
 sleep 5
-[ -n "$(pid)" ] || fail "it closed again without Spice Client"
-[ ! -e "$config/connections.json" ] || fail "it went on without Spice Client"
-ok "without Spice Client it waits at its setup window"
+[ -n "$(pid)" ] || fail "it closed again without the viewer"
+[ ! -e "$config/connections.json" ] || fail "it went on without the viewer"
+ok "without the viewer it waits at its setup window"
 kill "$(pid)"
 wait_for "it closes" is_closed
 
-# An empty stand-in: the app only looks whether Spice Client is there
-viewer="$HOME/Applications/Spice Client.app"
-mkdir "$viewer"
-open "$app"
-wait_for "with Spice Client it goes on to its main window" is_ready
+mv "$HOME/moved.app" "$viewer"
+open_app
+wait_for "with the viewer it goes on to its main window" is_ready
 [ "$(stat -f %Lp "$config/connections.json")" = 600 ] || fail "others can read its settings"
 ok "only this user can read its settings"
 if bash "$installer" >/dev/null 2>&1; then fail "it was replaced while open"; fi
@@ -69,6 +73,6 @@ bash "$installer" >/dev/null
 [ ! -e "$app/Contents/old" ] || fail "the old version is still there"
 [ -s "$config/connections.json" ] || fail "an update lost the settings"
 ok "an update replaces the app and keeps the settings"
-rm -rf "$app" "$viewer"
+rm -rf "$app"
 [ -z "$(ls -A "$HOME/Applications")" ] || fail "something is left in Applications"
 ok "removed, nothing else left in Applications"

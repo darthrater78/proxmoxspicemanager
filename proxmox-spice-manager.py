@@ -3,7 +3,7 @@
 Proxmox SPICE Connection Manager — Linux and macOS
 A GUI app to manage and launch SPICE console sessions to Proxmox VMs.
 Connections are saved to ~/.config/proxmox-spice/connections.json
-On a Mac, macos/install.sh installs the app and all it needs except Spice Client.
+On a Mac, macos/install.sh installs the app and all it needs.
 
 Dependencies: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
 
@@ -571,7 +571,8 @@ class _CGRect(ctypes.Structure):
 
 
 def _mac_monitors() -> list[Json]:
-    """list_monitors() on a Mac, main screen first, from CoreGraphics. Sizes are in points, not
+    """list_monitors() on a Mac, from CoreGraphics: main screen first, then left to right. "id" is
+    macOS's own number for a screen, which tells our viewer where to open. Sizes are in points, not
     Retina pixels: Spice Client asks the VM for its window's size in points."""
     try:
         cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
@@ -584,11 +585,11 @@ def _mac_monitors() -> list[Json]:
     except (OSError, AttributeError):
         return []
     found = []
-    for display in sorted(ids[:count.value], key=lambda d: d != main):
+    for display in ids[:count.value]:
         box = cg.CGDisplayBounds(display)
         found.append({"width": int(box.width), "height": int(box.height), "primary": display == main,
-                      "x": int(box.x), "y": int(box.y)})
-    return found
+                      "x": int(box.x), "y": int(box.y), "id": display})
+    return sorted(found, key=lambda m: (not m["primary"], m["x"], m["y"]))
 
 
 def list_monitors() -> list[Json]:
@@ -739,10 +740,11 @@ def apply_console_monitor(app_monitor: int, vm_monitor: int, uuid: str | None,
         set_keyfile_value(path, uuid, "monitor-mapping", f"1:{vm_monitor};")
 
 
-def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
+def write_vv_file(spice_data: Json, fullscreen: bool = False, mac_display: int | None = None) -> str:
     """A viewer connection file (.vv) from Proxmox's spiceproxy answer; returns its path.
     Created private (0600); start_viewer says who deletes it. Values Proxmox didn't give are
-    left out, as in its own files: Spice Client on the Mac rejects an empty port."""
+    left out, as in its own files: Spice Client on the Mac rejects an empty port.
+    mac_display: the screen to open on; only for our own Mac viewer, others reject the key."""
     with tempfile.NamedTemporaryFile(
         mode="w", prefix="proxmox-spice-", suffix=".vv", delete=False, encoding="utf-8",
     ) as f:
@@ -761,6 +763,8 @@ def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
             )
             if fullscreen:
                 f.write("fullscreen=1\n")
+            if mac_display is not None:
+                f.write(f"mac-display={mac_display}\n")
         except OSError:
             os.unlink(f.name)
             raise
@@ -770,9 +774,10 @@ def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
 # The program that shows a console. On Linux it is the remote-viewer command; on a Mac it is
 # an app, found in an Applications folder and started with `open`.
 VIEWER_NAME = "Spice Client" if IS_MAC else "remote-viewer"
+MAC_VIEWER = "Proxmox SPICE Viewer"  # our build of Spice Client; preferred when it is installed
 VIEWER_MISSING = (
-    "Spice Client, which shows the console, isn't installed.\n\n"
-    "Settings → Check prerequisites has the steps to install it." if IS_MAC
+    "The viewer, which shows the console, is missing.\n\n"
+    "Settings → Check prerequisites has the steps to put it back." if IS_MAC
     else "remote-viewer isn't installed (package virt-viewer).")
 MAC_VV_LIFETIME = 60  # seconds; Proxmox's ticket in the file is dead after about 30
 
@@ -781,11 +786,20 @@ def find_viewer() -> str | None:
     """The viewer's path, or None when it isn't installed."""
     if not IS_MAC:
         return shutil.which("remote-viewer")
-    for folder in (Path("/Applications"), Path.home() / "Applications"):
-        app = folder / f"{VIEWER_NAME}.app"
-        if app.is_dir():
-            return str(app)
+    bundled = Path(__file__).resolve().parents[2] / "Helpers" / f"{MAC_VIEWER}.app"  # as installed
+    if bundled.is_dir():
+        return str(bundled)
+    for name in (MAC_VIEWER, VIEWER_NAME):
+        for folder in (Path("/Applications"), Path.home() / "Applications"):
+            app = folder / f"{name}.app"
+            if app.is_dir():
+                return str(app)
     return None
+
+
+def can_pick_monitor() -> bool:
+    """Whether the viewer can open on a chosen monitor. On a Mac only ours can."""
+    return not IS_MAC or Path(find_viewer() or "").stem == MAC_VIEWER
 
 
 def start_viewer(viewer: str, vv_path: str, detach: bool = False) -> subprocess.Popen | None:
@@ -800,12 +814,18 @@ def start_viewer(viewer: str, vv_path: str, detach: bool = False) -> subprocess.
         ["/bin/sh", "-c", 'sleep "$1"; rm -f -- "$2"', "sh", str(MAC_VV_LIFETIME), vv_path],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True)
-    try:
-        subprocess.run(["/usr/bin/open", "-a", viewer, vv_path], check=True,
-                       capture_output=True, timeout=20)
-    except subprocess.SubprocessError as e:
-        raise OSError(f"macOS couldn't open {VIEWER_NAME}. Open it once from Applications, "
-                      "then try again.") from e
+    for wait in (1, 2, None):
+        try:
+            subprocess.run(["/usr/bin/open", "-a", viewer, vv_path], check=True,
+                           capture_output=True, timeout=20)
+            return None
+        except subprocess.CalledProcessError as e:
+            if wait is None:
+                raise OSError(f"macOS couldn't open {Path(viewer).stem}. Try again. If it keeps "
+                              "failing, install SPICE Manager again.") from e
+            time.sleep(wait)  # `open` fails while the viewer is still quitting after its last console
+        except subprocess.SubprocessError as e:
+            raise OSError(f"macOS took too long to open {Path(viewer).stem}. Try again.") from e
     return None
 
 
@@ -1165,26 +1185,31 @@ class ConsoleDisplayDialog(tk.Toplevel):
         radio = self._choice()
         self.monitor_var = tk.IntVar(value=int(config.get("console_monitor") or 0))
         self.fullscreen_var = tk.BooleanVar(value=bool(config.get("console_fullscreen")))
-        if IS_MAC:  # Spice Client has no monitor setting
+        if not can_pick_monitor():
             tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
                            **radio).pack(fill="x")
             tk.Label(main, text="For every VM; a VM can have its own choice in its details.",
                      **self._note()).pack(fill="x", pady=(2, 16))
             return
-        tk.Label(main, text="FULL-SCREEN MONITOR", **self._heading()).pack(fill="x", pady=(0, 4))
-        tk.Radiobutton(main, text="Automatic (the viewer decides)", variable=self.monitor_var,
+        tk.Label(main, text="MONITOR" if IS_MAC else "FULL-SCREEN MONITOR", **self._heading()).pack(fill="x", pady=(0, 4))
+        tk.Radiobutton(main, text="Automatic (the main monitor)" if IS_MAC
+                       else "Automatic (the viewer decides)", variable=self.monitor_var,
                        value=0, **radio).pack(fill="x")
         for n in range(1, (len(monitors) or 4) + 1):
             tk.Radiobutton(main, text=monitor_label(n, monitors), variable=self.monitor_var,
                            value=n, command=lambda n=n: show_monitor_outline(self, n, monitors),
                            **radio).pack(fill="x")
-        tk.Label(main, text="Numbered the way the viewer counts them. If a console opens on the "
+        tk.Label(main, text="Consoles open on this monitor, in a window or full screen. If it isn't "
+                            "connected, they open on the main one. A VM can have its own choice under "
+                            "Monitor in its details." if IS_MAC else
+                            "Numbered the way the viewer counts them. If a console opens on the "
                             "wrong screen, choose another number. A VM can have its own choice "
                             "under Monitor in its details.", **self._note()).pack(fill="x", pady=(4, 12))
 
         tk.Checkbutton(main, text="Open consoles full screen", variable=self.fullscreen_var,
                        **radio).pack(fill="x")
-        tk.Label(main, text="For every VM; a VM can have its own choice in its details. The "
+        tk.Label(main, text="For every VM; a VM can have its own choice in its details." if IS_MAC else
+                            "For every VM; a VM can have its own choice in its details. The "
                             "monitor choice applies in full screen. Shift+F11 switches in and "
                             "out.", **self._note()).pack(fill="x", pady=(2, 16))
 
@@ -3538,7 +3563,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         for widget in (monitor, self._monitor_value, arrow):
             widget.bind("<Button-1>", lambda e: self._open_monitor_menu())
         self._monitor_box = monitor
-        if IS_MAC:  # Spice Client opens on the screen it is on; it has no monitor setting
+        if not can_pick_monitor():
             for widget in details.grid_slaves(row=6):
                 widget.grid_remove()
 
@@ -3647,6 +3672,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         own = self._vm_monitor(vmid)
         if own is None:
             app = int(self.config_data.get("console_monitor") or 0)
+            if IS_MAC and app:  # with its size it doesn't fit the box
+                return f"App default (Monitor {app})"
             return f"App default ({self._monitor_name(app)})" if app else "App default"
         return self._monitor_name(own)
 
@@ -4621,7 +4648,8 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         vv_path = None
         try:
             key = f"{cluster.get('name', '')}:{vm['vmid']}"  # not the selected one: it may change
-            vv_path = write_vv_file(spice_data, self._vm_fullscreen(vm["vmid"], key))
+            vv_path = write_vv_file(spice_data, self._vm_fullscreen(vm["vmid"], key),
+                                    self._mac_display(vm, key, viewer) if IS_MAC else None)
             self._platform_set_vv_permissions(vv_path)
             self._platform_launch_viewer(viewer, vv_path)
 
@@ -4647,10 +4675,23 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         value = self.config_data.get("vm_monitors", {}).get(key or self._vm_note_key(vmid))
         return value if isinstance(value, int) and value >= 0 else None
 
+    def _mac_display(self, vm, key, viewer) -> int | None:
+        """Mac, worker thread: the screen this console should open on, and its outline when it
+        opens full screen; None for the viewer's own choice."""
+        own = self._vm_monitor(vm["vmid"], key)
+        number = int(self.config_data.get("console_monitor") or 0) if own is None else own
+        monitors = list_monitors()
+        if Path(viewer).stem != MAC_VIEWER or not 1 <= number <= len(monitors):
+            return None
+        if self._vm_fullscreen(vm["vmid"], key):
+            self._post(lambda: show_monitor_outline(self, number, monitors))
+        DebugLogger.log(f"[SPICE] Opening on monitor {number} of {len(monitors)}")
+        return monitors[number - 1]["id"]
+
     def _prepare_console_display(self, cluster, auth, vm):
         """Worker thread, just before the viewer starts: put the monitor choice where
-        remote-viewer reads it (see apply_console_monitor). Not on a Mac: Spice Client has
-        no such setting."""
+        remote-viewer reads it (see apply_console_monitor). On a Mac it goes in the connection
+        file instead (_mac_display)."""
         if IS_MAC:
             return
         key = f"{cluster.get('name', '')}:{vm['vmid']}"
@@ -4866,11 +4907,13 @@ REQUIRED_DEPS = {
 
 if IS_MAC:
     REQUIRED_DEPS = {
-        "Spice Client": {
+        "Viewer": {
             "cmd": "remote-viewer",  # check_deps asks find_viewer(), which looks for the app
-            "desc": "Shows a VM's console. Free and open source",
+            "desc": "Shows a VM's console. It comes with SPICE Manager",
             "url": "https://github.com/nlink-jp/spice-client/releases/latest",
-            "steps": "1.  Click Download. On the page that opens, get the file ending in .zip.\n"
+            "steps": "Install SPICE Manager again to put it back.\n\n"
+                     "Or use Spice Client, a free app that also works, but can't choose a monitor:\n"
+                     "1.  Click Download. On the page that opens, get the file ending in .zip.\n"
                      "2.  Open the .zip, then drag Spice Client into your Applications folder.\n"
                      "3.  Come back here and click Re-check.",
             "install": "With Homebrew instead: paste this into Terminal, then click Re-check.",
@@ -5465,7 +5508,7 @@ class ProxmoxSpiceManager(ProxmoxSpiceManagerBase):
         all_ok, results = check_deps()
         if all_ok:
             messagebox.showinfo(
-                "All Good", "Everything is installed, including Spice Client." if IS_MAC
+                "All Good", "Everything is installed, including the viewer." if IS_MAC
                 else "All prerequisites are installed.", parent=self
             )
         else:
@@ -5704,7 +5747,7 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
     if not viewer:
         raise _LaunchStop(VIEWER_MISSING)
     key = f"{cluster_name}:{vmid}"
-    if not IS_MAC:  # Spice Client has no monitor setting
+    if not IS_MAC:  # desktop launchers, which run this, are only made on Linux
         app_monitor = int(config.get("console_monitor") or 0)
         own = config.get("vm_monitors", {}).get(key)
         monitor = own if isinstance(own, int) and own >= 0 else app_monitor

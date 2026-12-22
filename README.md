@@ -26,18 +26,22 @@ Both apps share one version, and every release carries both files.
 
 ### On a Mac
 
-Needs a Mac with Apple silicon and macOS 26 or later. There is no Mac download in Releases yet, so build the installer from this repository first. No admin rights or paid developer account needed.
+Needs a Mac with Apple silicon and macOS 26 or later. No admin rights or paid developer account needed.
 
-1. **Install SPICE Manager.** In Terminal, in this repository's folder:
-   ```bash
-   bash scripts/build-mac.sh
-   bash dist/setup-proxmox-spice-manager-macos.sh
-   ```
-   It goes into the Applications folder in your home folder, with its own copy of Python.
-2. **Install [Spice Client](https://github.com/nlink-jp/spice-client/releases/latest)**, the free app that shows the consoles (instead of `remote-viewer`). Download the `.zip`, open it, and drag Spice Client into Applications. Or with Homebrew: `brew install --cask nlink-jp/tap/spice-client`
-3. **Open Proxmox SPICE Manager** from Spotlight. If Spice Client is missing, it shows these steps; click **Re-check** once it's there. Later, the same check is under Settings → Check prerequisites.
+There is no Mac download in Releases yet, so build the installer from this repository. That takes Apple's Command Line Tools with a macOS 26 SDK (`xcode-select --install`). In Terminal, in this repository's folder:
 
-On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches. You can't choose the full-screen monitor, because Spice Client has no such setting.
+```bash
+bash scripts/build-mac.sh
+bash dist/setup-proxmox-spice-manager-macos.sh
+```
+
+Then open **Proxmox SPICE Manager** from Spotlight. It is one app, in the Applications folder in your home folder, with its own copy of Python and the viewer inside. There is nothing else to install, and dragging it to the Trash removes it all. Settings → Check prerequisites tells you if anything is missing.
+
+The first time you connect to a server, the viewer shows what it is about to open, with **Share clipboard** already ticked. Tick **Don't ask again for this server** to skip that screen from then on; the viewer's own Settings (⌘,) can bring it back.
+
+The viewer, Proxmox SPICE Viewer, is [Spice Client](https://github.com/nlink-jp/spice-client) by nlink-jp (MIT) with the changes in [`macos/viewer/`](macos/viewer/spice-client.patch): clipboard sharing on by default, "Don't ask again", opening on a chosen monitor, and closing when the session ends. Its licences are inside the app.
+
+On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches.
 
 ## Features
 
@@ -123,12 +127,12 @@ How the apps were built with regard to security, in statements you can check aga
   - *Config* (`connections.json`, owner-only on Linux): clusters, settings and notes, no secret in plain text.
   - *API token secrets:* the OS keyring on Linux; the login Keychain on a Mac; DPAPI-encrypted for your Windows account on Windows.
   - *Passwords:* never stored. Proxmox's login ticket is kept in memory only and renewed hourly.
-  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux and Mac; in your own temp folder on Windows), and deleted by remote-viewer once read. On a Mac, Spice Client leaves the file in place, so the app starts a small process that deletes it after 60 seconds, even if the app is closed first; the ticket itself expires sooner.
+  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux and Mac; in your own temp folder on Windows), and deleted by remote-viewer once read. On a Mac, the viewer leaves the file in place, so the app starts a small process that deletes it after 60 seconds, even if the app is closed first; the ticket itself expires sooner.
   - *remote-viewer's settings file:* the apps write only monitor numbers and VM UUIDs into it, nothing secret.
   - *Debug log* (off each time the app starts, so it never stays on after the app closes): events and timings, never secrets, tickets or passwords. *Open log folder* shows where it is; *Clear debug log* deletes it.
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
 - **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
-- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is Spice Client, found only in `/Applications` or `~/Applications` and started with `/usr/bin/open`; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors; on a Mac the app asks macOS itself.
+- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is the one inside the app (or else Spice Client in `/Applications` or `~/Applications`), started with `/usr/bin/open`. It shares the clipboard by default, and only while its window has focus. "Don't ask again" remembers a server's address together with its certificate authority, so a file naming the same address with another authority is still shown first; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors; on a Mac the app asks macOS itself.
 - **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
 
 **Changes** (newest first)
