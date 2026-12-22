@@ -6,10 +6,26 @@ All notable changes to this project are documented here. The format is based on
 versioning up to 3.0.0).
 
 From 3.0.0 on, the Windows app and the Linux script share one version number
-and ship in the same GitHub release. A change made on one platform is carried
+and ship in the same GitHub release; so does the Mac app from 2026.12.22 on. A change made on one platform is carried
 to the other where the platforms allow it.
 
 ## [Unreleased]
+
+## [2026.12.22] - 2026-12-22
+
+### Added
+
+- **A Mac app**, for Macs with Apple silicon and macOS 26 or later. Two lines in Terminal install it, with everything it needs inside (see the README). No admin rights, Homebrew or Python needed. It has a Mac layout, Command-key shortcuts, and keeps token secrets in the Keychain.
+- **Its own console viewer**, Proxmox SPICE Viewer: [Spice Client](https://github.com/nlink-jp/spice-client) by nlink-jp with a few changes. The clipboard is shared from the start, "Don't ask again for this server" skips the review screen, and the viewer closes when the last console does.
+- **Choose the monitor on a Mac**, for every VM or for one: consoles open there in a window or full screen.
+
+### Changed
+
+- **A new icon** for all three apps.
+
+### Known limits
+
+- The Mac app was tested on clean installs of macOS 26 and 27. Its monitor choice was tested with simulated monitors, not yet with two real ones.
 
 ## [2026.12.08] - 2026-12-08
 

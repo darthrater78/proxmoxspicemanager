@@ -10,7 +10,7 @@ Dependencies: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
 Install on Fedora:  sudo dnf install python3-tkinter python3-keyring virt-viewer
 Install on Debian:  sudo apt install python3-tk python3-keyring virt-viewer
 
-VERSION 2026.12.08
+VERSION 2026.12.22
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ from tkinter import ttk, messagebox, filedialog
 from tkinter import font as tkfont
 
 APP_ID = "proxmox-spice-manager"
-APP_VERSION = "2026.12.08"
+APP_VERSION = "2026.12.22"
 REPO_URL = "https://github.com/darthrater78/proxmoxspicemanager"
 
 IS_MAC = sys.platform == "darwin"
@@ -2992,7 +2992,7 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
     def _build_sidebar(self, sidebar):
         brand = tk.Frame(sidebar, bg=C["crust"])
-        brand.pack(fill="x", padx=(20, 8), pady=(18, 22))  # room for a v2026.12.08-2
+        brand.pack(fill="x", padx=(20, 8), pady=(18, 22))  # room for a v2026.12.22-2
         logo = tk.Canvas(brand, width=28, height=28, bg=C["crust"], highlightthickness=0)
         round_rect(logo, 0, 0, 28, 28, 7, fill=C["accent"], outline="")
         logo.create_rectangle(8, 8, 20, 16, outline=C["on_accent"], width=1.6)
