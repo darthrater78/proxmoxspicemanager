@@ -85,8 +85,28 @@ jobs:
             sleep 20
           done
 
-  release:
+  # The Mac installer can only be built on a Mac; the release job publishes it
+  mac:
     needs: gate
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: bash scripts/build-mac.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-installer
+          path: dist/setup-proxmox-spice-manager-macos.sh
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [gate, mac]
     runs-on: windows-latest
     timeout-minutes: 20
     # The repo's "release" environment only lets v* tags deploy (Settings → Environments)
@@ -127,13 +147,18 @@ jobs:
       - name: Build
         run: bash scripts/build.sh
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-installer
+          path: dist
+
       - name: Stage release files
         run: |
           set -euo pipefail
           mkdir release
-          cp dist/Proxmox-SPICE-Manager.exe proxmox-spice-manager.py release/
+          cp dist/Proxmox-SPICE-Manager.exe dist/setup-proxmox-spice-manager-macos.sh proxmox-spice-manager.py release/
           cd release
-          sha256sum Proxmox-SPICE-Manager.exe proxmox-spice-manager.py > SHA256SUMS
+          sha256sum Proxmox-SPICE-Manager.exe setup-proxmox-spice-manager-macos.sh proxmox-spice-manager.py > SHA256SUMS
           cat SHA256SUMS
 
       - name: Attest build provenance
@@ -141,6 +166,7 @@ jobs:
         with:
           subject-path: |
             release/Proxmox-SPICE-Manager.exe
+            release/setup-proxmox-spice-manager-macos.sh
             release/proxmox-spice-manager.py
 
       - name: Extract release notes
@@ -169,6 +195,7 @@ jobs:
           esac
           gh release create "$GITHUB_REF_NAME" \
             release/Proxmox-SPICE-Manager.exe \
+            release/setup-proxmox-spice-manager-macos.sh \
             release/proxmox-spice-manager.py \
             release/SHA256SUMS \
             --title "$GITHUB_REF_NAME" \
@@ -182,7 +209,7 @@ jobs:
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort | tr '\n' ' ')"
           echo "Assets: $assets"
-          expected="Proxmox-SPICE-Manager.exe SHA256SUMS proxmox-spice-manager.py "
+          expected="$(printf '%s\n' Proxmox-SPICE-Manager.exe SHA256SUMS setup-proxmox-spice-manager-macos.sh proxmox-spice-manager.py | sort | tr '\n' ' ')"
           if [ "$assets" != "$expected" ]; then
             echo "::error::Release assets are '$assets', expected '$expected'."
             exit 1

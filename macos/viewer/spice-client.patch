@@ -1,0 +1,671 @@
+diff --git a/Sources/ConnectionCore/ConnectionPlan.swift b/Sources/ConnectionCore/ConnectionPlan.swift
+index eb30669..3bd8b00 100644
+--- a/Sources/ConnectionCore/ConnectionPlan.swift
++++ b/Sources/ConnectionCore/ConnectionPlan.swift
+@@ -32,6 +32,8 @@ public struct ConnectionPlan: Equatable, Sendable {
+     public let title: String?
+     public let fullscreen: Bool
+     public let deleteFileHint: Bool?
++    /// `mac-display`, SPICE Manager's own key: the CGDirectDisplayID to open on.
++    public var displayID: UInt32? = nil
+     public var usesTLS: Bool { security != .plain }
+ 
+     public static func parse(_ data: Data) throws -> Self {
+@@ -87,7 +89,7 @@ public struct ConnectionPlan: Equatable, Sendable {
+             "ca", "host-subject", "secure-channels", "delete-this-file", "proxy", "unix-path", "username",
+             "disable-channels", "tls-ciphers", "enable-smartcard", "enable-usbredir", "enable-usb-autoshare",
+             "toggle-fullscreen", "release-cursor", "secure-attention", "zoom-in", "zoom-out", "zoom-reset",
+-            "color-depth", "disable-effects", "version", "versions", "newer-version-url"]
++            "color-depth", "disable-effects", "mac-display", "version", "versions", "newer-version-url"]
+         guard Set(fields.keys).isSubset(of: supported) else { throw ConnectionError.unsupportedOption }
+         for key in ["unix-path", "username", "disable-channels", "tls-ciphers", "version", "versions"] {
+             if let value = fields[key], !value.isEmpty { throw ConnectionError.unsupportedOption }
+@@ -125,10 +127,15 @@ public struct ConnectionPlan: Equatable, Sendable {
+         let security: Security = tls == nil ? .plain : ca.map {
+             .certificateAuthority(pem: $0.replacingOccurrences(of: "\\n", with: "\n"), subject: subject)
+         } ?? .systemTLS
++        let display = try fields["mac-display"].map { value in
++            guard let id = UInt32(value) else { throw ConnectionError.unsupportedOption }
++            return id
++        }
+         return Self(host: host, port: selected, security: security, proxy: proxy, password: fields["password"],
+                     title: fields["title"].flatMap { $0.isEmpty ? nil : String($0.prefix(200)) },
+                     fullscreen: try boolean(fields["fullscreen"]) ?? false,
+-                    deleteFileHint: try boolean(fields["delete-this-file"]))
++                    deleteFileHint: try boolean(fields["delete-this-file"]),
++                    displayID: display)
+     }
+ 
+     private static func parsePort(_ value: String?) throws -> UInt16? {
+diff --git a/Sources/SpiceClient/AppInfo.swift b/Sources/SpiceClient/AppInfo.swift
+index c624a5f..f494335 100644
+--- a/Sources/SpiceClient/AppInfo.swift
++++ b/Sources/SpiceClient/AppInfo.swift
+@@ -3,7 +3,7 @@ import Foundation
+ /// The product name and version shown to people. `make build` writes `git describe`
+ /// output into the bundle's Info.plist; no source file states a version.
+ enum AppInfo {
+-    static let name = "Spice Client"
++    static let name = "Proxmox SPICE Viewer"
+     static var version: String {
+         version(fromBundleValue: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+     }
+diff --git a/Sources/SpiceClient/ApplicationModel.swift b/Sources/SpiceClient/ApplicationModel.swift
+index 53149e9..d8cda7e 100644
+--- a/Sources/SpiceClient/ApplicationModel.swift
++++ b/Sources/SpiceClient/ApplicationModel.swift
+@@ -3,6 +3,7 @@ import SwiftUI
+ import Observation
+ import WebKit
+ import ConnectionCore
++import CryptoKit
+ import SessionCore
+ import SwiftSpiceAdapter
+ 
+@@ -12,6 +13,10 @@ final class ApplicationModel {
+     var message: String?
+     var portalURL: String { didSet { defaults.set(portalURL, forKey: "portalURL") } }
+     var trashAfterConnection: Bool { didSet { defaults.set(trashAfterConnection, forKey: "trashAfterConnection") } }
++    /// The clipboard choice for the next session: on at first, then the last one made.
++    var shareClipboard: Bool { didSet { defaults.set(shareClipboard, forKey: "shareClipboard") } }
++    /// Servers whose files connect without the review screen (see `server(of:)`).
++    private(set) var knownServers: Set<String> { didSet { defaults.set(knownServers.sorted(), forKey: "knownServers") } }
+     var sessions: [SessionController] = []
+     @ObservationIgnored private let defaults: UserDefaults
+     @ObservationIgnored private let filePicker = ConnectionFilePicker()
+@@ -28,12 +33,28 @@ final class ApplicationModel {
+         self.defaults = defaults
+         portalURL = defaults.string(forKey: "portalURL") ?? ""
+         trashAfterConnection = defaults.bool(forKey: "trashAfterConnection")
++        shareClipboard = defaults.object(forKey: "shareClipboard") as? Bool ?? true
++        knownServers = Set(defaults.stringArray(forKey: "knownServers") ?? [])
+     }
++    /// What "don't ask again" remembers: the proxy's address together with the certificate
++    /// authority. A file that names the same address with another authority is asked about.
++    /// Nil when TLS doesn't tie the file to a known authority; those are always reviewed.
++    static func server(of plan: ConnectionPlan) -> String? {
++        guard let proxy = plan.proxy, case .certificateAuthority(let pem, .some) = plan.security else { return nil }
++        let digest = SHA256.hash(data: Data(pem.utf8)).map { String(format: "%02x", $0) }.joined()
++        return "\(proxy.host.lowercased())|\(proxy.port)|\(digest)"
++    }
++    func forgetServers() { knownServers = [] }
++    /// Nothing to show yet: a file is being read, or its session is open.
++    var isHandlingFile: Bool { !reads.isEmpty || !sessions.isEmpty }
++    /// A file is being read or reviewed, so a console may open next.
++    var isExpectingSession: Bool { !reads.isEmpty || pending != nil }
+     func chooseFile() {
+         if let url = filePicker.choose() { receive(url) }
+     }
+     func receive(_ url: URL) {
+-        guard pending == nil, reads.isEmpty else { message = L.text("busy"); return }
++        guard pending == nil, reads.isEmpty else { message = L.text("busy"); onCandidate?(); return }
++        message = nil
+         let identifier = UUID()
+         reads[identifier] = Task { [weak self] in
+             let result = await Task.detached(priority: .userInitiated) { Result { try ConnectionFile.read(url) } }.value
+@@ -42,21 +63,28 @@ final class ApplicationModel {
+             guard !Task.isCancelled else { return }
+             switch result {
+             case .success(let file): offer(file.plan, source: url.lastPathComponent, file: file)
+-            case .failure(let error): message = Self.errorMessage(error)
++            case .failure(let error): message = Self.errorMessage(error); onCandidate?()
+             }
+         }
+     }
+     func offer(_ plan: ConnectionPlan, source: String, file: ConnectionFile? = nil) {
+         do { _ = try SessionController.endpoint(plan) }
+-        catch { message = Self.errorMessage(error); return }
++        catch { message = Self.errorMessage(error); onCandidate?(); return }
+         let candidate = ConnectionCandidate(plan: plan, source: source)
+         guard inbox.offer(candidate) else { message = L.text("busy"); return }
+         if let file { files[candidate.id] = file }
+         pending = candidate
++        // Only a file the person opened: what a portal offers is always reviewed.
++        if file != nil, let server = Self.server(of: plan), knownServers.contains(server) {
++            confirm(candidate.id, clipboard: shareClipboard)
++            return
++        }
+         onCandidate?()
+     }
+-    func confirm(_ id: UUID, clipboard: Bool) {
++    func confirm(_ id: UUID, clipboard: Bool, remember: Bool = false) {
+         guard let candidate = inbox.approve(id: id) else { return }
++        shareClipboard = clipboard
++        if remember, let server = Self.server(of: candidate.plan) { knownServers.insert(server) }
+         let file = files.removeValue(forKey: id)
+         pending = nil
+         portal?.allowNextCandidate()
+diff --git a/Sources/SpiceClient/Localization.swift b/Sources/SpiceClient/Localization.swift
+index d25c5a0..4dca78b 100644
+--- a/Sources/SpiceClient/Localization.swift
++++ b/Sources/SpiceClient/Localization.swift
+@@ -2,7 +2,7 @@ import Foundation
+ 
+ enum L {
+     static let strings: [String: (String, String)] = [
+-        "about": ("About Spice Client", "Spice Client について"), "quit": ("Quit Spice Client", "Spice Client を終了"),
++        "about": ("About Proxmox SPICE Viewer", "Proxmox SPICE Viewer について"), "quit": ("Quit Proxmox SPICE Viewer", "Proxmox SPICE Viewer を終了"),
+         "menuFile": ("File", "ファイル"), "menuEdit": ("Edit", "編集"),
+         "menuSession": ("Session", "セッション"), "menuWindow": ("Window", "ウィンドウ"),
+         "minimize": ("Minimize", "しまう"), "Undo": ("Undo", "取り消す"), "Redo": ("Redo", "やり直す"),
+@@ -24,7 +24,11 @@ enum L {
+         "customTLS": ("TLS · certificate authority from this file", "TLS · ファイルで指定された認証局"),
+         "subjectTLS": ("TLS · file certificate authority and certificate subject", "TLS · ファイルの認証局と証明書サブジェクトを照合"),
+         "clipboard": ("Share clipboard with this guest", "このゲストとクリップボードを共有"),
+-        "clipboardHelp": ("Sharing is off by default and only works while this session window has focus.", "共有は初期 OFF です。このセッションのウィンドウを操作している間だけ有効になります。"),
++        "clipboardHelp": ("Sharing only works while the session window has focus. Turn it off for guests you don't trust.", "共有はセッションのウィンドウを操作している間だけ有効です。信頼できないゲストでは OFF にしてください。"),
++        "clipboardDefault": ("Share clipboard with new sessions", "新しいセッションでクリップボードを共有"),
++        "remember": ("Don't ask again for this server", "このサーバーでは次回から確認しない"),
++        "rememberHelp": ("Its connection files then connect right away. You can undo this in Settings.", "以後、このサーバーの接続ファイルはすぐに接続します。設定で元に戻せます。"),
++        "forgetServers": ("Ask About Every Server Again", "すべてのサーバーで再び確認する"),
+         "settings": ("Settings…", "設定…"), "trash": ("Move selected connection files to Trash after a successful connection", "接続成功後、選択した接続ファイルをゴミ箱に移動"),
+         "clearLogin": ("Clear Portal Login Data", "ポータルのログイン情報を消去"),
+         "cleared": ("Portal login data cleared.", "ポータルのログイン情報を消去しました。"),
+@@ -51,7 +55,7 @@ enum L {
+         "connection": ("Connection failed. Check the server, port, network and TLS certificate.", "接続に失敗しました。サーバー、ポート、ネットワーク、TLS 証明書を確認してください。"),
+         "authentication": ("Authentication failed. Obtain a new connection file if its ticket has expired.", "認証に失敗しました。チケットの期限が切れた場合は接続ファイルを再取得してください。"),
+         "proxy": ("The proxy did not accept the connection. The connection file may have expired. Obtain a new connection file.", "プロキシが接続を受け付けませんでした。接続ファイルの期限が切れている可能性があります。新しい接続ファイルを取得してください。"),
+-        "localNetwork": ("This Mac's local network was not reachable. If macOS asked whether Spice Client may find devices on your local network, allow it, or turn it on in System Settings › Privacy & Security › Local Network. Then obtain a new connection file.", "この Mac のローカルネットワークに到達できませんでした。「ローカルネットワーク上のデバイスの検索」を求めるダイアログが出た場合は許可するか、システム設定 › プライバシーとセキュリティ › ローカルネットワークで Spice Client をオンにしてください。その後、接続ファイルを取得し直してください。"),
++        "localNetwork": ("This Mac's local network was not reachable. If macOS asked whether Proxmox SPICE Viewer may find devices on your local network, allow it, or turn it on in System Settings › Privacy & Security › Local Network. Then obtain a new connection file.", "この Mac のローカルネットワークに到達できませんでした。「ローカルネットワーク上のデバイスの検索」を求めるダイアログが出た場合は許可するか、システム設定 › プライバシーとセキュリティ › ローカルネットワークで Proxmox SPICE Viewer をオンにしてください。その後、接続ファイルを取得し直してください。"),
+         "protocolViolation": ("The server returned an unsupported or invalid SPICE message.", "サーバーから未対応または不正な SPICE メッセージを受信しました。"),
+         "video": ("The required video codec is unavailable.", "必要な映像コーデックを利用できません。"),
+         "input": ("Input transmission stalled or failed. The session has been stopped.", "入力の送信が停止または失敗したため、セッションを終了しました。"),
+diff --git a/Sources/SpiceClient/Main.swift b/Sources/SpiceClient/Main.swift
+index dd18c59..e72337c 100644
+--- a/Sources/SpiceClient/Main.swift
++++ b/Sources/SpiceClient/Main.swift
+@@ -61,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+     private var portals: [NSWindow: PortalController] = [:]
+     private var sessions: [NSWindow: SessionController] = [:]
+     private var terminating = false
++    /// Files that arrived while quitting: they call the quit off.
++    private var late: [URL] = []
++    var cancelTermination: @MainActor (NSApplication) -> Void = { $0.reply(toApplicationShouldTerminate: false) }
++    var quit: @MainActor () -> Void = { NSApp.terminate(nil) }
+     var replyToTermination: @MainActor (NSApplication) -> Void = { $0.reply(toApplicationShouldTerminate: true) }
+ 
+     /// `--portal-smoke=<https url>`: open that portal, report whether real WebKit
+@@ -69,12 +73,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+         CommandLine.arguments.first { $0.hasPrefix("--portal-smoke=") }
+             .flatMap { URL(string: String($0.dropFirst("--portal-smoke=".count))) }
+     }
+-    func applicationDidFinishLaunching(_ notification: Notification) {
+-        NSApp.mainMenu = Self.makeMenu(target: self)
++    /// Before macOS hands over the file the app was started with.
++    func applicationWillFinishLaunching(_ notification: Notification) {
+         model.openSession = { [weak self] controller in self?.showSession(controller) }
+         model.openPortalWindow = { [weak self] portal in self?.showPortal(portal) }
+         model.onCandidate = { [weak self] in self?.showLauncher() }
+-        showLauncher()
++    }
++    func applicationDidFinishLaunching(_ notification: Notification) {
++        NSApp.mainMenu = Self.makeMenu(target: self)
++        if !model.isHandlingFile { showLauncher() }
+         for path in CommandLine.arguments.dropFirst() where !path.hasPrefix("-") {
+             // A bare word may be the value of a launch option rather than a file,
+             // so a name without an extension counts only when such a file exists.
+@@ -95,7 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+         }
+     }
+     func application(_ application: NSApplication, open urls: [URL]) {
+-        showLauncher()
++        // The model shows the launcher when there is something to review or an error to read
++        if terminating { late += urls; return }
+         for url in urls { model.receive(url) }
+     }
+     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showLauncher(); return true }
+@@ -107,6 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+         Task {
+             await model.waitForShutdown()
+             if CommandLine.arguments.contains("--smoke-test") { fputs("Smoke: teardown complete\n", stderr) }
++            guard late.isEmpty else {
++                let urls = late
++                late = []; terminating = false
++                cancelTermination(sender)
++                for url in urls { model.receive(url) }
++                return
++            }
+             replyToTermination(sender)
+         }
+         return .terminateLater
+@@ -119,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+         window.center(); return window
+     }
+     @objc func showLauncher() {
+-        if launcher == nil { launcher = makeWindow("Spice Client", content: LauncherView(model: model), size: .init(width: 520, height: 380)) }
++        if launcher == nil { launcher = makeWindow("Proxmox SPICE Viewer", content: LauncherView(model: model), size: .init(width: 520, height: 380)) }
+         launcher?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+     }
+     @objc func chooseFile() { showLauncher(); model.chooseFile() }
+@@ -141,8 +156,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+         controller.send(urls)
+     }
+     private func showSession(_ controller: SessionController) {
+-        let window = makeWindow(controller.plan.title ?? "Spice Client", content: SessionView(controller: controller), size: .init(width: 1024, height: 720))
++        launcher?.close()   // its work is done; the menu, the Dock icon or the next file bring it back
++        weak var opened: NSWindow?
++        let view = SessionView(controller: controller, onEnded: { opened?.close() })
++        let window = makeWindow(controller.plan.title ?? "Proxmox SPICE Viewer", content: view, size: .init(width: 1024, height: 720))
++        opened = window
+         sessions[window] = controller
++        // A screen that is no longer connected leaves the window where macOS puts it
++        if let id = controller.plan.displayID, let screen = NSScreen.screens.first(where: { Self.displayID($0) == id }) {
++            window.setFrame(Self.placement(of: window.frame.size, on: screen.visibleFrame), display: false)
++        }
+         window.acceptsMouseMovedEvents = true
+         window.makeKeyAndOrderFront(nil)
+         if controller.plan.fullscreen { window.toggleFullScreen(nil) }
+@@ -174,9 +197,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+     func windowWillClose(_ notification: Notification) {
+         guard let window = notification.object as? NSWindow else { return }
+         releaseCapture(window)
+-        if let controller = sessions.removeValue(forKey: window) { model.closeSession(controller) }
++        if let controller = sessions.removeValue(forKey: window) {
++            model.closeSession(controller)
++            // After this close has finished; another console may be opening meanwhile
++            perform(#selector(quitWhenUnused), with: nil, afterDelay: 0.5)
++        }
+         if let portal = portals.removeValue(forKey: window) { portal.close() }
+     }
++    static func displayID(_ screen: NSScreen) -> UInt32? {
++        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
++    }
++    /// Centred on that screen, and no larger than it.
++    static func placement(of size: NSSize, on area: NSRect) -> NSRect {
++        let width = min(size.width, area.width), height = min(size.height, area.height)
++        return NSRect(x: (area.midX - width / 2).rounded(), y: (area.midY - height / 2).rounded(), width: width, height: height)
++    }
++    /// The last console closed and nothing else is open or on its way: leave the Dock too.
++    @objc private func quitWhenUnused() {
++        let shown = [launcher, settings].contains { $0?.isVisible == true || $0?.isMiniaturized == true }
++        if Self.isUnused(sessions: sessions.count, portals: portals.count, otherWindow: shown,
++                         expecting: model.isExpectingSession) { quit() }
++    }
++    static func isUnused(sessions: Int, portals: Int, otherWindow: Bool, expecting: Bool) -> Bool {
++        sessions == 0 && portals == 0 && !otherWindow && !expecting
++    }
+     private func releaseCapture(_ window: NSWindow) {
+         let selector = NSSelectorFromString("releaseSpicePointerCapture:")
+         var views = window.contentView.map { [$0] } ?? []
+@@ -195,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+             item.target = object; menu.addItem(item)
+         }
+-        let app = submenu("Spice Client")
++        let app = submenu("Proxmox SPICE Viewer")
+         add(app, L.text("about"), #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+         add(app, L.text("settings"), #selector(showSettings), ",", target)
+         app.addItem(.separator()); add(app, L.text("quit"), #selector(NSApplication.terminate(_:)), "q")
+@@ -213,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+         add(session, L.text("disconnect"), #selector(disconnect), "", target)
+         add(session, L.text("fullscreen"), #selector(NSWindow.toggleFullScreen(_:)))
+         let window = submenu(L.text("menuWindow"))
+-        add(window, "Spice Client", #selector(showLauncher), "", target)
++        add(window, "Proxmox SPICE Viewer", #selector(showLauncher), "", target)
+         add(window, L.text("minimize"), #selector(NSWindow.performMiniaturize(_:)), "m")
+         return main
+     }
+diff --git a/Sources/SpiceClient/Views.swift b/Sources/SpiceClient/Views.swift
+index 2dff2eb..40e54c3 100644
+--- a/Sources/SpiceClient/Views.swift
++++ b/Sources/SpiceClient/Views.swift
+@@ -10,7 +10,7 @@ struct LauncherView: View {
+     @Bindable var model: ApplicationModel
+     var body: some View {
+         VStack(alignment: .leading, spacing: 20) {
+-            Label("Spice Client", systemImage: "desktopcomputer").font(.largeTitle.bold())
++            Label("Proxmox SPICE Viewer", systemImage: "desktopcomputer").font(.largeTitle.bold())
+             Text(L.text("intro")).foregroundStyle(.secondary)
+             Button(L.text("open"), action: model.chooseFile).buttonStyle(.borderedProminent)
+             Divider()
+@@ -59,7 +59,12 @@ enum ConfirmationRows {
+ struct ConfirmationView: View {
+     let candidate: ConnectionCandidate
+     let model: ApplicationModel
+-    @State private var clipboard = false
++    @State private var clipboard: Bool
++    @State private var remember = false
++    init(candidate: ConnectionCandidate, model: ApplicationModel) {
++        self.candidate = candidate; self.model = model
++        _clipboard = State(initialValue: model.shareClipboard)
++    }
+     private var protection: String {
+         switch candidate.plan.security {
+         case .plain: L.text("plain")
+@@ -83,10 +88,14 @@ struct ConfirmationView: View {
+             Divider()
+             Toggle(L.text("clipboard"), isOn: $clipboard)
+             Text(L.text("clipboardHelp")).font(.caption).foregroundStyle(.secondary)
++            if ApplicationModel.server(of: candidate.plan) != nil {
++                Toggle(L.text("remember"), isOn: $remember)
++                Text(L.text("rememberHelp")).font(.caption).foregroundStyle(.secondary)
++            }
+             HStack {
+                 Button(L.text("cancel")) { model.cancel(candidate.id) }.keyboardShortcut(.cancelAction)
+                 Spacer()
+-                Button(L.text("connect")) { model.confirm(candidate.id, clipboard: clipboard) }
++                Button(L.text("connect")) { model.confirm(candidate.id, clipboard: clipboard, remember: remember) }
+                     .buttonStyle(.borderedProminent)
+                 // No implicit Return-to-connect: the destination deserves an explicit click.
+             }
+@@ -100,6 +109,8 @@ struct SettingsView: View {
+         Form {
+             Toggle(L.text("trash"), isOn: $model.trashAfterConnection)
+             Button(L.text("clearLogin"), action: model.clearPortalData)
++            Button(L.text("forgetServers"), action: model.forgetServers).disabled(model.knownServers.isEmpty)
++            Toggle(L.text("clipboardDefault"), isOn: $model.shareClipboard)
+             Text(L.text("clipboardHelp")).foregroundStyle(.secondary)
+             Text(L.text("noUpdates")).foregroundStyle(.secondary)
+         }.padding(24).frame(minWidth: 480, minHeight: 220)
+@@ -108,6 +119,8 @@ struct SettingsView: View {
+ 
+ struct SessionView: View {
+     @Bindable var controller: SessionController
++    /// Called when the session is over and there is nothing left to read in its window.
++    var onEnded: @MainActor () -> Void = {}
+     @State private var showDiagnostics = false
+     private var report: String { AppInfo.versionLine + "\n" + controller.summary }
+     private var phase: String {
+@@ -159,6 +172,10 @@ struct SessionView: View {
+                 }.padding().frame(height: 220)
+             }
+         }.frame(minWidth: 640, minHeight: 400)
++        .onChange(of: controller.lifecycle.phase) { _, phase in
++            // A failure keeps its window: it says what went wrong.
++            if phase == .closed, controller.failure == nil { onEnded() }
++        }
+         // A drop on a session window is a transfer to its guest; the launcher's drop
+         // is a connection. The window says which the operator meant (ADR-0005 §1).
+         .dropDestination(for: URL.self) { urls, _ in
+diff --git a/Sources/SwiftSpiceAdapter/SessionController.swift b/Sources/SwiftSpiceAdapter/SessionController.swift
+index ba2fe2f..24c566e 100644
+--- a/Sources/SwiftSpiceAdapter/SessionController.swift
++++ b/Sources/SwiftSpiceAdapter/SessionController.swift
+@@ -460,6 +460,9 @@ public final class SessionController {
+                 self.shutdownTask = nil
+                 self.beginAttempt(policy: .mjpegOnly)
+             }
++        } else if lifecycle.phase == .connected, error == .connectionFailed("connectionClosed") {
++            // The server closed a working session, as when the VM shuts down: an end, not a failure.
++            disconnect()
+         } else {
+             switch error {
+             case .authenticationFailed: failure = .authentication
+diff --git a/Tests/SpiceClientTests/ApplicationTests.swift b/Tests/SpiceClientTests/ApplicationTests.swift
+index 0742b3c..ad02204 100644
+--- a/Tests/SpiceClientTests/ApplicationTests.swift
++++ b/Tests/SpiceClientTests/ApplicationTests.swift
+@@ -61,7 +61,7 @@ import ConnectionCore
+     #expect(AppInfo.version(fromBundleValue: nil) == "dev")
+     #expect(AppInfo.version(fromBundleValue: " ") == "dev")
+     #expect(AppInfo.version(fromBundleValue: "v0.1.0-3-gabc1234-dirty") == "v0.1.0-3-gabc1234-dirty")
+-    #expect(AppInfo.versionLine.hasPrefix("Spice Client "))
++    #expect(AppInfo.versionLine.hasPrefix("Proxmox SPICE Viewer "))
+ }
+ 
+ @Test @MainActor func quitWaitsForAsyncCleanupThenAllowsTermination() async throws {
+diff --git a/Tests/SpiceClientTests/DisplayTests.swift b/Tests/SpiceClientTests/DisplayTests.swift
+new file mode 100644
+index 0000000..90a7606
+--- /dev/null
++++ b/Tests/SpiceClientTests/DisplayTests.swift
+@@ -0,0 +1,47 @@
++import AppKit
++import Foundation
++import Testing
++import ConnectionCore
++import SwiftSpiceAdapter
++@testable import SpiceClient
++
++private func plan(_ extra: String) throws -> ConnectionPlan {
++    try ConnectionPlan.parse(Data("[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=1\n\(extra)\n".utf8))
++}
++
++@Test func displayKeyIsANumberOrAbsent() throws {
++    #expect(try plan("mac-display=7").displayID == 7)
++    #expect(try plan("title=x").displayID == nil)
++    for bad in ["mac-display=", "mac-display=two", "mac-display=-1"] {
++        #expect(throws: ConnectionError.unsupportedOption) { try plan(bad) }
++    }
++}
++
++@Test @MainActor func windowsAreCentredOnAndFitTheChosenScreen() {
++    let size = NSSize(width: 1024, height: 752)
++    // Right of, left of and above the main screen, at other resolutions
++    for area in [NSRect(x: 1920, y: 0, width: 3440, height: 1415), NSRect(x: -2560, y: -300, width: 2560, height: 1440),
++                 NSRect(x: 100, y: 1080, width: 800, height: 600)] {
++        let frame = AppDelegate.placement(of: size, on: area)
++        #expect(area.contains(frame))
++        #expect(abs(frame.midX - area.midX) <= 1 && abs(frame.midY - area.midY) <= 1)
++    }
++}
++
++@Test @MainActor func aConsoleOpensOnItsScreenAndIgnoresAMissingOne() throws {
++    let app = NSApplication.shared
++    let delegate = AppDelegate()
++    delegate.quit = {}
++    delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification, object: app))
++    for screen in NSScreen.screens {
++        let id = try #require(AppDelegate.displayID(screen))
++        delegate.model.openSession?(SessionController(plan: try plan("title=display-\(id)\nmac-display=\(id)")))
++        let window = try #require(app.windows.first { $0.title == "display-\(id)" && $0.isVisible })
++        #expect(window.screen.flatMap(AppDelegate.displayID) == id)
++        window.close()
++    }
++    delegate.model.openSession?(SessionController(plan: try plan("title=display-gone\nmac-display=4294967295")))
++    let window = try #require(app.windows.first { $0.title == "display-gone" && $0.isVisible })
++    #expect(window.screen != nil)
++    window.close()
++}
+diff --git a/Tests/SpiceClientTests/KnownServerTests.swift b/Tests/SpiceClientTests/KnownServerTests.swift
+new file mode 100644
+index 0000000..ec5f9fb
+--- /dev/null
++++ b/Tests/SpiceClientTests/KnownServerTests.swift
+@@ -0,0 +1,74 @@
++import Foundation
++import Testing
++import ConnectionCore
++@testable import SpiceClient
++
++private let authority = "-----BEGIN CERTIFICATE-----\\nMIIBWTCCAQCgAwIBAgIUQ9K7E8zDwLm+NMqocbD4smgadsswCgYIKoZIzj0EAwIw\\nEzERMA8GA1UEAwwIVGVzdCBvbmUwHhcNMjYxMjIyMjI0MjExWhcNMzYxMjE5MjI0\\nMjExWjATMREwDwYDVQQDDAhUZXN0IG9uZTBZMBMGByqGSM49AgEGCCqGSM49AwEH\\nA0IABIQygF8RbgnqgWmsNGlwxZuxQkT75icXKgQD4oqjsxGVoProqE0AF8J/5Vns\\n5jwyv6xTpmK1R8ApJYSt7S5Eh9GjMjAwMB0GA1UdDgQWBBREYhv5dViFzAcXZf8M\\ngmX81eyGhjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIFMDGxti\\nuFAXDVT9vHEKhh5ISKMZOx0pI8nNFYCHcs7eAiALyAzyfVN6eehKDAahgvYP77wd\\nm6YZGSD/7HZsN4zoHQ==\\n-----END CERTIFICATE-----"
++private let otherAuthority = "-----BEGIN CERTIFICATE-----\\nMIIBWTCCAQCgAwIBAgIUG7cxoP3P7z+7tSOh/ScNmqfSlfwwCgYIKoZIzj0EAwIw\\nEzERMA8GA1UEAwwIVGVzdCB0d28wHhcNMjYxMjIyMjI0MjExWhcNMzYxMjE5MjI0\\nMjExWjATMREwDwYDVQQDDAhUZXN0IHR3bzBZMBMGByqGSM49AgEGCCqGSM49AwEH\\nA0IABD/PidaZTEt97KzSUkcKlA6SH8FVCDIOLfjpfJMioDWEeREe9Y5vq5GdEMEm\\nbrauBNBlI2gYR0Z3eVOg+6q2csOjMjAwMB0GA1UdDgQWBBTqXGRX/T5THUlV0TfI\\nqlhaxWSzLjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIDhj5xv7\\n1OTSe6aK6uNz/J5+4DmMPHXHHOcf8uWn/gEOAiBh1CZvQlfAecdX64DCRgpX+sST\\nEW1aYj/P6pRsvro1cg==\\n-----END CERTIFICATE-----"
++private func text(proxy: String = "pve.invalid", authority: String = authority) -> String {
++    """
++    [virt-viewer]
++    type=spice
++    host=pvespiceproxy:6af39dc0:100:pve:61000::\(String(repeating: "ab", count: 20))
++    proxy=http://\(proxy):3128
++    tls-port=61000
++    host-subject=OU=PVE Cluster Node,O=Proxmox Virtual Environment,CN=pve.invalid
++    ca=\(authority)
++    """
++}
++@MainActor private func open(_ text: String, in model: ApplicationModel) async throws {
++    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".vv")
++    try Data(text.utf8).write(to: url)
++    defer { try? FileManager.default.removeItem(at: url) }
++    let before = model.sessions.count
++    model.receive(url)
++    let deadline = ContinuousClock.now + .seconds(10)
++    while model.pending == nil, model.message == nil, model.sessions.count == before, ContinuousClock.now < deadline {
++        try await Task.sleep(for: .milliseconds(10))
++    }
++}
++private func defaults() -> UserDefaults { UserDefaults(suiteName: "spice-client-test-" + UUID().uuidString)! }
++
++@Test @MainActor func aRememberedServerConnectsWithoutReviewAndCanBeForgotten() async throws {
++    let store = defaults()
++    let model = ApplicationModel(defaults: store)
++    try await open(text(), in: model)
++    model.confirm(try #require(model.pending).id, clipboard: true, remember: true)
++    #expect(model.sessions.count == 1)
++    let later = ApplicationModel(defaults: store)   // as after a restart
++    try await open(text(), in: later)
++    #expect(later.pending == nil)
++    #expect(later.sessions.count == 1)
++    #expect(later.sessions.first?.shareClipboard == true)
++    later.forgetServers()
++    try await open(text(), in: later)
++    #expect(later.pending != nil)
++    #expect(later.sessions.count == 1)
++    model.stop(); later.stop()
++}
++@Test @MainActor func anythingElseIsStillReviewed() async throws {
++    let model = ApplicationModel(defaults: defaults())
++    try await open(text(), in: model)
++    model.confirm(try #require(model.pending).id, clipboard: false, remember: true)
++    for other in [text(proxy: "elsewhere.invalid"), text(authority: otherAuthority),
++                  "[virt-viewer]\ntype=spice\nhost=pve.invalid\nport=5900"] {
++        try await open(other, in: model)
++        let candidate = try #require(model.pending)
++        model.cancel(candidate.id)
++    }
++    // The same server, but offered by a portal instead of opened by the person
++    model.offer(try ConnectionPlan.parse(Data(text().utf8)), source: "portal")
++    #expect(model.pending != nil)
++    #expect(model.sessions.count == 1)
++    model.stop()
++}
++@Test @MainActor func reviewingWithoutRememberingAsksAgain() async throws {
++    let model = ApplicationModel(defaults: defaults())
++    #expect(model.shareClipboard)
++    try await open(text(), in: model)
++    model.confirm(try #require(model.pending).id, clipboard: false)
++    #expect(!model.shareClipboard)
++    try await open(text(), in: model)
++    #expect(model.pending != nil)
++    model.stop()
++}
+diff --git a/Tests/SpiceClientTests/QuitTests.swift b/Tests/SpiceClientTests/QuitTests.swift
+new file mode 100644
+index 0000000..d37acdd
+--- /dev/null
++++ b/Tests/SpiceClientTests/QuitTests.swift
+@@ -0,0 +1,55 @@
++import AppKit
++import Foundation
++import Testing
++import ConnectionCore
++import SwiftSpiceAdapter
++@testable import SpiceClient
++
++@MainActor private func openConsole(_ delegate: AppDelegate, _ title: String) throws -> NSWindow {
++    let plan = try ConnectionPlan.parse(Data("[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=1\ntitle=\(title)\n".utf8))
++    delegate.model.openSession?(SessionController(plan: plan))
++    return try #require(NSApplication.shared.windows.first { $0.title == title && $0.isVisible })
++}
++
++@Test @MainActor func quitsOnlyAfterTheLastConsoleCloses() async throws {
++    let app = NSApplication.shared
++    let delegate = AppDelegate()
++    var quits = 0
++    delegate.quit = { quits += 1 }
++    delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification, object: app))
++    let first = try openConsole(delegate, "quit-test-one"), second = try openConsole(delegate, "quit-test-two")
++    first.close()
++    try await Task.sleep(for: .seconds(1))
++    #expect(quits == 0)          // another console is still open
++    second.close()
++    let third = try openConsole(delegate, "quit-test-three")
++    try await Task.sleep(for: .seconds(1))
++    #expect(quits == 0)          // one opened right behind it
++    delegate.showSettings()
++    third.close()
++    try await Task.sleep(for: .seconds(1))
++    #expect(quits == 0)          // Settings is still open
++    let settings = try #require(app.windows.first { $0.isVisible && $0.title == L.text("settings") })
++    settings.close()
++    let last = try openConsole(delegate, "quit-test-four")
++    last.close()
++    try await Task.sleep(for: .seconds(1))
++    #expect(quits == 1)
++}
++
++@Test @MainActor func aFileThatArrivesWhileQuittingIsStillOpened() async throws {
++    let app = NSApplication.shared
++    let delegate = AppDelegate()
++    var quits = 0, cancels = 0
++    delegate.replyToTermination = { _ in quits += 1 }
++    delegate.cancelTermination = { _ in cancels += 1 }
++    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".vv")
++    try Data("[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=1\n".utf8).write(to: url)
++    defer { try? FileManager.default.removeItem(at: url) }
++    #expect(delegate.applicationShouldTerminate(app) == .terminateLater)
++    delegate.application(app, open: [url])
++    for _ in 0..<300 where delegate.model.pending == nil && delegate.model.sessions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
++    #expect(quits == 0 && cancels == 1)
++    #expect(delegate.model.pending != nil || !delegate.model.sessions.isEmpty)
++    delegate.model.stop()
++}
+diff --git a/Vendor/SwiftSpice/Plugins/CompileMetalShaders/compile-metal.sh b/Vendor/SwiftSpice/Plugins/CompileMetalShaders/compile-metal.sh
+index fa724c6..2be2542 100644
+--- a/Vendor/SwiftSpice/Plugins/CompileMetalShaders/compile-metal.sh
++++ b/Vendor/SwiftSpice/Plugins/CompileMetalShaders/compile-metal.sh
+@@ -1,61 +1,7 @@
+ #!/bin/sh
+-
++# Compiling these shaders needs Xcode. The build script puts the compiled ones from the official
++# release of this same version in Prebuilt; their sources are unchanged here.
+ set -eu
+-
+-if [ "$#" -ne 3 ]; then
+-    echo "usage: compile-metal.sh SOURCE AIR_OUTPUT METALLIB_OUTPUT" >&2
+-    exit 64
+-fi
+-
+-source_path=$1
+-air_output=$2
+-metallib_output=$3
+-
+-metal_path=$(/usr/bin/xcrun --find metal)
+-
+-# Xcode 26 ships the current Metal compiler as an optional, cryptex-mounted
+-# component. `xcrun --find metal` still reports the forwarding shim, so resolve
+-# the installed component without embedding its machine-specific mount path.
+-component_json=$(/usr/bin/xcodebuild -showComponent MetalToolchain -json 2>/dev/null || true)
+-component_root=$(
+-    /usr/bin/printf '%s' "$component_json" \
+-        | /usr/bin/plutil -extract toolchainSearchPath raw -o - - 2>/dev/null \
+-        || true
+-)
+-if [ -n "$component_root" ] \
+-    && [ -x "$component_root/Metal.xctoolchain/usr/bin/metal" ]; then
+-    metal_path="$component_root/Metal.xctoolchain/usr/bin/metal"
+-fi
+-
+-if ! "$metal_path" -help >/dev/null 2>&1; then
+-    echo "Metal Toolchain is unavailable; install it with: xcodebuild -downloadComponent MetalToolchain" >&2
+-    exit 69
+-fi
+-
+-sdk_path=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
+-deployment_target=${MACOSX_DEPLOYMENT_TARGET:-26.0}
+-module_cache=$(dirname "$air_output")/MetalModuleCache
+-
+-mkdir -p "$module_cache"
+-
+-metallib_path=$(dirname "$metal_path")/metallib
+-if [ -x "$metallib_path" ]; then
+-    "$metal_path" \
+-        -c \
+-        -std=metal3.2 \
+-        -target "air64-apple-macos${deployment_target}" \
+-        -isysroot "$sdk_path" \
+-        -fmodules-cache-path="$module_cache" \
+-        "$source_path" \
+-        -o "$air_output"
+-    "$metallib_path" "$air_output" -o "$metallib_output"
+-else
+-    # The Xcode 26 driver links Metal source directly into a metallib.
+-    "$metal_path" \
+-        -std=metal3.2 \
+-        -target "air64-apple-macos${deployment_target}" \
+-        -isysroot "$sdk_path" \
+-        -fmodules-cache-path="$module_cache" \
+-        "$source_path" \
+-        -o "$metallib_output"
+-fi
++case "$1" in *SpiceMetalCompositor/*) name=SwiftSpice_SpiceMetalCompositor ;; *) name=SwiftSpice_SwiftSpice ;; esac
++: > "$2"
++cp "$(dirname "$0")/Prebuilt/$name.metallib" "$3"

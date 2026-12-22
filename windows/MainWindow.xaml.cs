@@ -29,7 +29,7 @@ public partial class MainWindow : Window
     private List<string> _offlineNodes = [];  // named in the summary; their VMs aren't listed
 
     // Single source of truth for the version is <Version> in the csproj.
-    // The <Version> from the csproj as written (2026.12.08, 2026.12.08-2), without the "+commit"
+    // The <Version> from the csproj as written (2026.12.22, 2026.12.22-2), without the "+commit"
     // the SDK appends; the assembly version would drop the zero and the -2
     private static readonly string AppVersion =
         (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(

@@ -4,10 +4,10 @@ Open SPICE consoles to your Proxmox VE virtual machines from a desktop app, with
 
 Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a native window instead: smoother for everyday desktop use, with a shared clipboard, a display that resizes with the window, sound, USB redirection and multiple monitors. It's meant for VMs running a desktop operating system; use SSH for headless servers. See [SPICE or noVNC?](proxmox-setup.md#spice-or-novnc)
 
-![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue)
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Current version: 2026.12.08** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.08) · [Changelog](CHANGELOG.md)
+**Current version: 2026.12.22** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.22) · [Changelog](CHANGELOG.md)
 
 ![The Windows app: clusters on the left, the VMs of the selected cluster grouped by node, and the selected VM's details and actions on the right](docs/screenshots/windows-main.png)
 
@@ -22,7 +22,36 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
    - Windows: `Proxmox-SPICE-Manager.exe`, a single file with nothing else to install
    - Linux: `proxmox-spice-manager.py` → walkthrough in [linux-setup.md](linux-setup.md)
 
-Both apps share one version, and every release carries both files.
+**On a Mac**, do step 1, then [paste two lines](#on-a-mac) instead of steps 2 and 3.
+
+All three share one version, and every release carries all of them.
+
+### On a Mac
+
+Needs a Mac with Apple silicon and macOS 26 or later. No admin rights or paid developer account needed.
+
+Open Terminal and paste these two lines. They download the installer from [Releases](../../releases/latest) and run it:
+
+```bash
+curl -fLO https://github.com/darthrater78/proxmoxspicemanager/releases/latest/download/setup-proxmox-spice-manager-macos.sh
+bash setup-proxmox-spice-manager-macos.sh
+```
+
+Then open **Proxmox SPICE Manager** from Spotlight. The viewer that shows the consoles is included, so there is nothing else to install.
+
+![The Mac app: clusters on the left, VMs grouped by node, and the selected VM's details with its monitor choice on the right](docs/screenshots/mac-main.png)
+
+- **Update:** close the app and any consoles, then paste the same two lines again. Your settings are kept.
+- **Uninstall:** drag the app to the Trash. It is in the Applications folder in your home folder.
+- **Several monitors:** choose where consoles open under Settings → Console display, or for one VM under **Monitor** in its details.
+
+The first time you connect to a server, the viewer shows what it is about to open, with **Share clipboard** already ticked. Tick **Don't ask again for this server** to skip that screen from then on; the viewer's own Settings (⌘,) can bring it back.
+
+The viewer, Proxmox SPICE Viewer, is [Spice Client](https://github.com/nlink-jp/spice-client) by nlink-jp (MIT) with the changes in [`macos/viewer/`](macos/viewer/spice-client.patch): clipboard sharing on by default, "Don't ask again", opening on a chosen monitor, and closing when the session ends. Its licences are inside the app.
+
+On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches.
+
+To build the installer yourself, run `bash scripts/build-mac.sh`. That needs Apple's Command Line Tools with a macOS 26 SDK (`xcode-select --install`).
 
 ## Features
 
@@ -35,7 +64,7 @@ Both apps share one version, and every release carries both files.
 - **Notes** of your own per VM, alongside the VM's notes from Proxmox
 - **Console display:** the monitor full-screen consoles open on and whether they open full screen, app-wide or per VM, an outline that shows which screen a monitor number is, and the display memory a VM needs for your screen
 - **Five themes and seven accent colours**
-- **Import and export** of clusters, between machines and between the two apps
+- **Import and export** of clusters, between machines and between the apps
 - **App menu entries:** the app itself (Linux `.desktop` file, Windows Start Menu), and on Linux one entry per VM that opens its console directly (`--connect "<cluster>" <vmid>`)
 
 ## Screenshots
@@ -76,7 +105,7 @@ Screenshots use mock clusters; [`tools/screenshots/`](tools/screenshots/README.m
 
 ## Security
 
-- **Token secrets** are kept in the OS keyring on Linux (GNOME Keyring, KDE Wallet, …), and encrypted with DPAPI on Windows, which only your Windows account can decrypt. Neither app writes a secret to its config file in plain text.
+- **Token secrets** are kept in the OS keyring on Linux (GNOME Keyring, KDE Wallet, …), in the login Keychain on a Mac, and encrypted with DPAPI on Windows, which only your Windows account can decrypt. Neither app writes a secret to its config file in plain text.
 - **Passwords** are never saved. The app asks when it connects, keeps Proxmox's login ticket in memory, and renews it every hour.
 - **Certificates:** one signed by a CA your system trusts just works. Proxmox's self-signed certificate is shown with its SHA-256 fingerprint the first time; compare it with Node → System → Certificates in Proxmox, confirm, and the app pins it for that cluster, like an SSH host key. A different certificate later brings up a warning before anything is sent. Plain `http://` hosts are refused.
 - **Export files** contain secrets in plain text. Keep them safe and delete them once imported.
@@ -92,44 +121,46 @@ A pinned certificate shows in Edit Cluster, with Forget to clear it:
 Releases are built by GitHub Actions from the tagged commit. Check a download against `SHA256SUMS`, or its build provenance with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-sha256sum -c SHA256SUMS --ignore-missing
+sha256sum -c SHA256SUMS --ignore-missing    # on a Mac: shasum -a 256 -c SHA256SUMS --ignore-missing
 gh attestation verify Proxmox-SPICE-Manager.exe -R darthrater78/proxmoxspicemanager
 gh attestation verify proxmox-spice-manager.py -R darthrater78/proxmoxspicemanager
+gh attestation verify setup-proxmox-spice-manager-macos.sh -R darthrater78/proxmoxspicemanager
 ```
 
 ## Security architecture
 
-How the apps were built with regard to security, in statements you can check against the code. Both apps follow the same design.
+How the apps were built with regard to security, in statements you can check against the code. All of them follow the same design.
 
 **Design**
 
 - **What is trusted.** The only server is the Proxmox host in a cluster's Host URL, over `https://` only (plain `http://` is refused). Its certificate is either signed by a CA the system trusts or pinned by SHA-256 fingerprint after you confirm it; the pin is checked during the TLS handshake, before a token or password is sent. TLS 1.2 is the minimum. Permissions are Proxmox's own: the apps can do only what the token or user can.
 - **Stored at rest:**
   - *Config* (`connections.json`, owner-only on Linux): clusters, settings and notes, no secret in plain text.
-  - *API token secrets:* the OS keyring on Linux; DPAPI-encrypted for your Windows account on Windows.
+  - *API token secrets:* the OS keyring on Linux; the login Keychain on a Mac; DPAPI-encrypted for your Windows account on Windows.
   - *Passwords:* never stored. Proxmox's login ticket is kept in memory only and renewed hourly.
-  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux; in your own temp folder on Windows), and deleted by remote-viewer once read.
+  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux and Mac; in your own temp folder on Windows), and deleted by remote-viewer once read. On a Mac, the viewer leaves the file in place, so the app starts a small process that deletes it after 60 seconds, even if the app is closed first; the ticket itself expires sooner.
   - *remote-viewer's settings file:* the apps write only monitor numbers and VM UUIDs into it, nothing secret.
   - *Debug log* (off each time the app starts, so it never stays on after the app closes): events and timings, never secrets, tickets or passwords. *Open log folder* shows where it is; *Clear debug log* deletes it.
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
 - **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
-- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors.
-- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
+- **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is the one inside the app (or else Spice Client in `/Applications` or `~/Applications`), started with `/usr/bin/open`; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. That viewer shares the clipboard by default, and only while its window has focus. Its "Don't ask again" remembers a server's address together with its certificate authority, so a file naming the same address with another authority is still shown first. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors; on a Mac the app asks macOS itself.
+- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). The Mac installer downloads a private Python and keyring over HTTPS, each checked against a pinned checksum, and carries the viewer, built from a pinned commit of Spice Client plus the patch in this repository. The Mac app is not signed with an Apple developer certificate: the installer puts it together on your Mac. Releases are built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
 
 **Changes** (newest first)
 
+- 2026-12-22, 2026.12.22: the Mac app was added and reviewed with no open findings. Its installer checks everything it downloads against pinned checksums, the viewer is built from a pinned commit, and the viewer's signature is checked before it is installed.
 - 2026-12-08, 2026.12.08: Windows moved off .NET 8, which stopped getting security fixes on 2026-11-10, to .NET 10 LTS. The screenshot tool (dev only, not shipped) moved to Pillow 13 to clear 39 advisories. The new console address check and monitor settings were reviewed with no findings; virt-viewer's settings are rewritten atomically through an unpredictable temporary file, and the Windows monitor lookup loads user32 from System32 only. The release job runs in a GitHub `release` environment that only `v*` tags can use (2026-12-18). The monitor outline and per-VM full screen were reviewed (2026-12-18): the outline is a click-through window that never takes focus and closes after two seconds, the Windows monitor lookup (EnumDisplayMonitors, GetMonitorInfo, SetWindowPos) loads user32 from System32 only, and the new `vm_fullscreen` setting holds only true/false per VM.
 - 2026-09-29, 3.0.0: Linux TLS contexts require TLS 1.2 or newer (an old Python could negotiate 1.0/1.1).
 - 2026-09-28, 3.0.0: skipping TLS verification replaced by certificate pinning, both apps; Windows import encrypts token secrets with DPAPI instead of saving them in plain text; `https://` enforced on save and for password login; remote-viewer looked up in install folders before `PATH`, skipping relative `PATH` entries; `.vv` files given unpredictable names and created exclusively; CI added with pinned actions, required checks on main, Dependabot and dependency review.
 
 ## Configuration
 
-| | Linux | Windows |
+| | Linux and Mac | Windows |
 |---|---|---|
 | Config | `~/.config/proxmox-spice/connections.json` | `%APPDATA%\proxmox-spice\connections.json` |
 | Debug log (Settings → Debug log) | `~/.config/proxmox-spice/debug.log` | `%APPDATA%\proxmox-spice\debug.log` |
 
-The config holds your clusters, theme, accent and VM notes. **Import** renames a cluster whose name is taken ("(Imported)") and stores its secret securely. A file exported from either app imports into the other. A Windows *config* file, as opposed to an export, holds DPAPI-encrypted secrets that only open for that Windows user; importing it elsewhere asks for those secrets again.
+The config holds your clusters, theme, accent and VM notes. **Import** renames a cluster whose name is taken ("(Imported)") and stores its secret securely. A file exported from one app imports into the others. A Windows *config* file, as opposed to an export, holds DPAPI-encrypted secrets that only open for that Windows user; importing it elsewhere asks for those secrets again.
 
 ## Troubleshooting
 
@@ -143,8 +174,9 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 | "Unable to connect to the graphic server" | The viewer couldn't reach the console address Proxmox gave. The app now checks it first and says which address failed; see [Console connects through](proxmox-setup.md#app-setup). Port 3128 must be open from this PC to Proxmox |
 | Console has bars at the sides, or won't resize to the window | The VM's display memory is too small for the screen: see Settings → Console display for the amount, set it in Proxmox (VM → Hardware → Display → Memory), and stop and start the VM. Resizing also needs the guest tools |
 | Full screen opens on the wrong monitor | Settings → Console display → Full-screen monitor, or Monitor in the VM's details; the outline shows which screen each number is |
-| Choosing a monitor changes nothing | The monitor applies only in full screen: tick Open full screen in the VM's details, or Open consoles full screen in Settings → Console display |
+| Choosing a monitor changes nothing (Linux, Windows) | The monitor applies only in full screen: tick Open full screen in the VM's details, or Open consoles full screen in Settings → Console display |
 | remote-viewer not found | Install virt-viewer (Getting started, step 2) and restart the app |
+| The viewer is missing (Mac) | Run the [installer](#on-a-mac) again |
 
 **Shut down** asks the guest OS to shut down (it must handle ACPI). **Force stop** ends the VM at once, like pulling the plug.
 
@@ -154,11 +186,13 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 pip install -r requirements-dev.txt
 bash scripts/check.sh    # version agreement, changelog entry, Python lint, shellcheck
 bash scripts/build.sh    # Windows exe into dist/ (needs the .NET 10 SDK; works on Linux too)
+bash scripts/build-mac.sh    # Mac installer into dist/ (needs a Mac, see On a Mac)
 ```
 
 - `windows/`: the Windows app (C#, WPF, .NET 10)
-- `proxmox-spice-manager.py`: the Linux app, one standalone file (Python, tkinter)
+- `proxmox-spice-manager.py`: the Linux and Mac app, one standalone file (Python, tkinter)
+- `macos/`: the Mac installer, and the viewer's changes
 - `scripts/`: the checks and build, used by CI and locally
 - `tools/screenshots/`: renders both apps with mock data
 
-Both apps are kept alike in look and behaviour. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.
+The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.
