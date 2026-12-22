@@ -48,6 +48,8 @@ APP_ID = "proxmox-spice-manager"
 APP_VERSION = "2026.12.08"
 REPO_URL = "https://github.com/darthrater78/proxmoxspicemanager"
 
+IS_MAC = sys.platform == "darwin"
+
 Json = Dict[str, Any]  # a Proxmox API answer, a cluster or the config
 
 
@@ -704,8 +706,9 @@ def apply_console_monitor(app_monitor: int, vm_monitor: int, uuid: str | None,
 
 
 def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
-    """A remote-viewer connection file from Proxmox's spiceproxy answer; returns its path.
-    Created private (0600); remote-viewer deletes it once read (delete-this-file)."""
+    """A viewer connection file (.vv) from Proxmox's spiceproxy answer; returns its path.
+    Created private (0600); start_viewer says who deletes it. Values Proxmox didn't give are
+    left out, as in its own files: Spice Client on the Mac rejects an empty port."""
     with tempfile.NamedTemporaryFile(
         mode="w", prefix="proxmox-spice-", suffix=".vv", delete=False, encoding="utf-8",
     ) as f:
@@ -713,7 +716,9 @@ def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
             f.write("[virt-viewer]\n")
             for key in ("type", "host", "port", "tls-port", "password",
                         "proxy", "host-subject", "ca"):
-                f.write(f"{key}={spice_data.get(key, '')}\n")
+                value = spice_data.get(key)
+                if value not in (None, ""):
+                    f.write(f"{key}={value}\n")
             f.write(
                 "toggle-fullscreen=shift+f11\n"
                 "release-cursor=shift+f12\n"
@@ -726,6 +731,48 @@ def write_vv_file(spice_data: Json, fullscreen: bool = False) -> str:
             os.unlink(f.name)
             raise
     return f.name
+
+
+# The program that shows a console. On Linux it is the remote-viewer command; on a Mac it is
+# an app, found in an Applications folder and started with `open`.
+VIEWER_NAME = "Spice Client" if IS_MAC else "remote-viewer"
+VIEWER_MISSING = (
+    "Spice Client isn't installed. Install it with:\n\n"
+    "brew install --cask nlink-jp/tap/spice-client" if IS_MAC
+    else "remote-viewer isn't installed (package virt-viewer).")
+MAC_VV_LIFETIME = 60  # seconds; Proxmox's ticket in the file is dead after about 30
+
+
+def find_viewer() -> str | None:
+    """The viewer's path, or None when it isn't installed."""
+    if not IS_MAC:
+        return shutil.which("remote-viewer")
+    for folder in (Path("/Applications"), Path.home() / "Applications"):
+        app = folder / f"{VIEWER_NAME}.app"
+        if app.is_dir():
+            return str(app)
+    return None
+
+
+def start_viewer(viewer: str, vv_path: str, detach: bool = False) -> subprocess.Popen | None:
+    """Open a connection file in the viewer. Linux: returns the viewer's process, and
+    remote-viewer deletes the file once read. Mac: `open` hands the file over and returns at
+    once, and Spice Client keeps the file, so a small process that outlives this app deletes
+    it. detach: let the viewer outlive this process (a Mac app always does). Raises OSError
+    when the viewer can't be started."""
+    if not IS_MAC:
+        return subprocess.Popen([viewer, vv_path], start_new_session=detach)
+    subprocess.Popen(
+        ["/bin/sh", "-c", 'sleep "$1"; rm -f -- "$2"', "sh", str(MAC_VV_LIFETIME), vv_path],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True)
+    try:
+        subprocess.run(["/usr/bin/open", "-a", viewer, vv_path], check=True,
+                       capture_output=True, timeout=20)
+    except subprocess.SubprocessError as e:
+        raise OSError(f"macOS couldn't open {VIEWER_NAME}. Open it once from Applications, "
+                      "then try again.") from e
+    return None
 
 
 # ─── Config Persistence ──────────────────────────────────────────────────────
@@ -4105,14 +4152,13 @@ class ProxmoxSpiceManagerBase(tk.Tk):
         threading.Thread(target=connect, daemon=True).start()
 
     def _open_viewer(self, cluster, auth, vm, spice_data):
-        """Worker thread: write the .vv for this answer and start remote-viewer."""
+        """Worker thread: write the .vv for this answer and start the viewer."""
         viewer = self._platform_find_viewer()
         if not viewer:
             self._post(lambda: (
-                self.status_label.config(text="remote-viewer not found", fg=C["red"]),
+                self.status_label.config(text=f"{VIEWER_NAME} not found", fg=C["red"]),
                 messagebox.showerror(
-                    "Missing", "remote-viewer not found.\nCheck prerequisites.",
-                    parent=self,
+                    "Missing", VIEWER_MISSING, parent=self,
                 ),
             ))
             return
@@ -4149,7 +4195,10 @@ class ProxmoxSpiceManagerBase(tk.Tk):
 
     def _prepare_console_display(self, cluster, auth, vm):
         """Worker thread, just before the viewer starts: put the monitor choice where
-        remote-viewer reads it (see apply_console_monitor)."""
+        remote-viewer reads it (see apply_console_monitor). Not on a Mac: Spice Client has
+        no such setting."""
+        if IS_MAC:
+            return
         key = f"{cluster.get('name', '')}:{vm['vmid']}"
         app_monitor = int(self.config_data.get("console_monitor") or 0)
         own = self._vm_monitor(vm["vmid"], key)
@@ -4405,7 +4454,8 @@ def check_deps() -> tuple[bool, dict[str, bool]]:
     all_ok = True
     for name, info in REQUIRED_DEPS.items():
         if "cmd" in info:
-            found = shutil.which(info["cmd"]) is not None
+            found = find_viewer() is not None if info["cmd"] == "remote-viewer" \
+                else shutil.which(info["cmd"]) is not None
         elif "module" in info:
             try:
                 importlib.import_module(info["module"])
@@ -4877,7 +4927,7 @@ class ProxmoxSpiceManager(ProxmoxSpiceManagerBase):
         migrate_secrets(self.config_data)
 
     def _platform_find_viewer(self):
-        return shutil.which("remote-viewer")
+        return find_viewer()
 
     def _platform_set_vv_permissions(self, vv_path):
         os.chmod(vv_path, 0o600)
@@ -4886,7 +4936,9 @@ class ProxmoxSpiceManager(ProxmoxSpiceManagerBase):
         os.chmod(path, 0o600)
 
     def _platform_launch_viewer(self, viewer, vv_path):
-        proc = subprocess.Popen([viewer, vv_path])
+        proc = start_viewer(viewer, vv_path)
+        if proc is None:
+            return
         def _cleanup_vv(p=proc, path=vv_path):
             p.wait()
             try:
@@ -5138,21 +5190,25 @@ def _launcher_open(root: tk.Tk, config: Json, cluster_name: str, vmid: int) -> N
     if vm.get("status") != "running":
         _launcher_start(root, call, name, base)
     spice = _launcher_spice(root, call, cluster, name, base)
-    viewer = shutil.which("remote-viewer")
+    viewer = find_viewer()
     if not viewer:
-        raise _LaunchStop("remote-viewer isn't installed (package virt-viewer).")
+        raise _LaunchStop(VIEWER_MISSING)
     key = f"{cluster_name}:{vmid}"
-    app_monitor = int(config.get("console_monitor") or 0)
-    own = config.get("vm_monitors", {}).get(key)
-    monitor = own if isinstance(own, int) and own >= 0 else app_monitor
-    uuid = vm_uuid(call(f"{base}/config").get("data") or {}) if monitor > 0 else None
+    if not IS_MAC:  # Spice Client has no monitor setting
+        app_monitor = int(config.get("console_monitor") or 0)
+        own = config.get("vm_monitors", {}).get(key)
+        monitor = own if isinstance(own, int) and own >= 0 else app_monitor
+        uuid = vm_uuid(call(f"{base}/config").get("data") or {}) if monitor > 0 else None
+        try:
+            apply_console_monitor(app_monitor, monitor, uuid)
+        except OSError:
+            pass  # the console still opens, on the monitor remote-viewer picks
+    vv_path = write_vv_file(spice["data"], vm_fullscreen_choice(config, key))
     try:
-        apply_console_monitor(app_monitor, monitor, uuid)
-    except OSError:
-        pass  # the console still opens, on the monitor remote-viewer picks
-    # The viewer outlives this process; it deletes the .vv file once read
-    subprocess.Popen([viewer, write_vv_file(spice["data"], vm_fullscreen_choice(config, key))],
-                     start_new_session=True)
+        start_viewer(viewer, vv_path, detach=True)
+    except OSError as e:
+        Path(vv_path).unlink(missing_ok=True)
+        raise _LaunchStop(f"Couldn't open the console of {name}: {e}") from e
 
 
 def quick_connect(cluster_name: str, vmid: int) -> int:

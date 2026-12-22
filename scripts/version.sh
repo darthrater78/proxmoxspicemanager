@@ -4,24 +4,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-declare -A found=(
-  [windows/ProxmoxSpiceManager.csproj]="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' windows/ProxmoxSpiceManager.csproj)"
-  [proxmox-spice-manager.py APP_VERSION]="$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' proxmox-spice-manager.py)"
-  [proxmox-spice-manager.py docstring]="$(sed -n 's/^VERSION \(.*\)$/\1/p' proxmox-spice-manager.py)"
-)
-
-expected="${found[windows/ProxmoxSpiceManager.csproj]}"
+expected="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' windows/ProxmoxSpiceManager.csproj)"
 status=0
-for where in "${!found[@]}"; do
-  v="${found[$where]}"
-  if [ -z "$v" ]; then
-    echo "version.sh: no version found in $where" >&2
+
+# No associative array here: macOS ships bash 3.2, which has none.
+check() {  # check <where it is declared> <version found there>
+  if [ -z "$2" ]; then
+    echo "version.sh: no version found in $1" >&2
     status=1
-  elif [ "$v" != "$expected" ]; then
-    echo "version.sh: $where declares $v, csproj declares $expected" >&2
+  elif [ "$2" != "$expected" ]; then
+    echo "version.sh: $1 declares $2, csproj declares $expected" >&2
     status=1
   fi
-done
+}
+check "windows/ProxmoxSpiceManager.csproj" "$expected"
+check "proxmox-spice-manager.py APP_VERSION" "$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' proxmox-spice-manager.py)"
+check "proxmox-spice-manager.py docstring" "$(sed -n 's/^VERSION \(.*\)$/\1/p' proxmox-spice-manager.py)"
 
 # Date versions: YYYY.MM.DD, then -2, -3 for more releases that day (CHANGELOG.md)
 if ! [[ $expected =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-[0-9]+)?$ ]]; then
