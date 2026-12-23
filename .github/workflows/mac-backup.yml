@@ -1,8 +1,8 @@
 name: Mac installer (backup)
 
-# Only for when no Mac of ours is available: builds the Mac installer on GitHub's Mac, adds it to
+# Only for when no Mac of ours is available: builds the Mac installer and .dmg on GitHub's Mac, adds them to
 # the draft release and publishes that. Started by hand, on the release's tag:
-#   gh workflow run mac-backup.yml --ref v2026.12.22
+#   gh workflow run mac-backup.yml --ref v2026.12.23
 # The usual way is scripts/release-mac.sh on our own Mac.
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Build
-        run: bash scripts/build-mac.sh
+        run: bash scripts/build-mac.sh && bash scripts/build-mac-dmg.sh
 
       - name: Install it
         run: |
@@ -39,16 +39,17 @@ jobs:
           path: |
             dist/setup-proxmox-spice-manager-macos.sh
             dist/mac-viewer.tar.gz
+            dist/Proxmox-SPICE-Manager.dmg
           if-no-files-found: error
           retention-days: 1
 
   publish:
     needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: macos-26   # release-mac.sh looks inside the .dmg
+    timeout-minutes: 10
     environment: release
     permissions:
-      contents: write   # add the installer and publish the draft
+      contents: write   # add the Mac files and publish the draft
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

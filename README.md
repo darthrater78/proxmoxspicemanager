@@ -7,7 +7,7 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Current version: 2026.12.22** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.22) · [Changelog](CHANGELOG.md)
+**Current version: 2026.12.23** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.23) · [Changelog](CHANGELOG.md)
 
 ![The Windows app: clusters on the left, the VMs of the selected cluster grouped by node, and the selected VM's details and actions on the right](docs/screenshots/windows-main.png)
 
@@ -22,7 +22,7 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
    - Windows: `Proxmox-SPICE-Manager.exe`, a single file with nothing else to install
    - Linux: `proxmox-spice-manager.py` → walkthrough in [linux-setup.md](linux-setup.md)
 
-**On a Mac**, do step 1, then [paste two lines](#on-a-mac) instead of steps 2 and 3.
+**On a Mac**, do step 1, then [install the Mac app](#on-a-mac) instead of steps 2 and 3.
 
 All three share one version, and every release carries all of them.
 
@@ -30,19 +30,33 @@ All three share one version, and every release carries all of them.
 
 Needs a Mac with Apple silicon and macOS 26 or later. No admin rights or paid developer account needed.
 
-Open Terminal and paste these two lines. They download the installer from [Releases](../../releases/latest) and run it:
+There are two ways to install it, with the same app at the end. The viewer that shows the consoles is included, so there is nothing else to install.
+
+| | Download | Terminal |
+|---|---|---|
+| Install | Drag the app to Applications | Paste two lines |
+| First opening | macOS blocks it until you allow it, once for each version | Just opens |
+
+**Download:** get `Proxmox-SPICE-Manager.dmg` from [Releases](../../releases/latest), open it and drag the app onto Applications. macOS blocks the first opening, because the app isn't registered with Apple (that takes a paid account). To allow it:
+
+1. Open the app, and click **Done** in the message.
+2. Open System Settings → Privacy & Security and scroll down to the message about Proxmox SPICE Manager.
+3. Click **Open Anyway** and confirm with your password.
+
+**Terminal:** paste these two lines. They download the installer from [Releases](../../releases/latest) and run it:
 
 ```bash
 curl -fLO https://github.com/darthrater78/proxmoxspicemanager/releases/latest/download/setup-proxmox-spice-manager-macos.sh
 bash setup-proxmox-spice-manager-macos.sh
 ```
 
-Then open **Proxmox SPICE Manager** from Spotlight. The viewer that shows the consoles is included, so there is nothing else to install.
+Then open **Proxmox SPICE Manager** from Spotlight.
 
 ![The Mac app: clusters on the left, VMs grouped by node, and the selected VM's details with its monitor choice on the right](docs/screenshots/mac-main.png)
 
-- **Update:** close the app and any consoles, then paste the same two lines again. Your settings are kept.
-- **Uninstall:** drag the app to the Trash. It is in the Applications folder in your home folder.
+- **Update:** close the app and any consoles, then install the new version the same way. Your settings are kept.
+- **Uninstall:** drag the app to the Trash. The download is in Applications; the Terminal lines put it in the Applications folder in your home folder.
+- **Switching from one way to the other:** drag the old copy to the Trash first. Your settings are kept.
 - **Several monitors:** choose where consoles open under Settings → Console display, or for one VM under **Monitor** in its details.
 
 The first time you connect to a server, the viewer shows what it is about to open, with **Share clipboard** already ticked. Tick **Don't ask again for this server** to skip that screen from then on; the viewer's own Settings (⌘,) can bring it back.
@@ -51,7 +65,7 @@ The viewer, Proxmox SPICE Viewer, is [Spice Client](https://github.com/nlink-jp/
 
 On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches.
 
-To build the installer yourself, run `bash scripts/build-mac.sh`. That needs Apple's Command Line Tools with a macOS 26 SDK (`xcode-select --install`).
+To build it yourself, run `bash scripts/build-mac.sh` for the installer, then `bash scripts/build-mac-dmg.sh` for the `.dmg`. That needs Apple's Command Line Tools with a macOS 26 SDK (`xcode-select --install`).
 
 ## Features
 
@@ -118,7 +132,7 @@ A pinned certificate shows in Edit Cluster, with Forget to clear it:
 
 ### Verifying a download
 
-GitHub Actions builds the Windows app from the tagged commit; the Mac installer is built and tested on the maintainer's Mac, or by GitHub when that isn't available. Check any download against `SHA256SUMS`, and the Windows and Linux ones' build provenance with the [GitHub CLI](https://cli.github.com/):
+GitHub Actions builds the Windows app from the tagged commit; the Mac installer and `.dmg` are built and tested on the maintainer's Mac, or built by GitHub when that isn't available. Check any download against `SHA256SUMS`, and the Windows and Linux ones' build provenance with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing    # on a Mac: shasum -a 256 -c SHA256SUMS --ignore-missing
@@ -143,10 +157,11 @@ How the apps were built with regard to security, in statements you can check aga
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
 - **Network.** The apps open no listening port. Besides the Proxmox API they make one other connection: before a console opens, a TCP connect (nothing sent) to the SPICE proxy address the authenticated Proxmox host named, to explain a failure instead of remote-viewer's bare error.
 - **Programs started.** remote-viewer is found in its install folders and the registry before `PATH` (Windows) or on `PATH` (Linux), and started with an argument list, never a shell. On a Mac the viewer is the one inside the app (or else Spice Client in `/Applications` or `~/Applications`), started with `/usr/bin/open`; the timed deletion above runs in `/bin/sh` with the file's path passed as an argument, never as part of the command. That viewer shares the clipboard by default, and only while its window has focus. Its "Don't ask again" remembers a server's address together with its certificate authority, so a file naming the same address with another authority is still shown first. The Linux app also runs `xrandr --listmonitors` the same way to number your monitors; on a Mac the app asks macOS itself.
-- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). The Mac installer downloads a private Python and keyring over HTTPS, each checked against a pinned checksum, and carries the viewer, built from a pinned commit of Spice Client plus the patch in this repository. The Mac app is not signed with an Apple developer certificate: the installer puts it together on your Mac. That installer is built and tested on the maintainer's Mac (or, as a backup, by GitHub), and `scripts/release-mac.sh` uploads it only if the files in it match the tagged commit; it is listed in SHA256SUMS but has no build provenance. The rest of a release is built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
+- **Dependencies and releases.** The Linux app uses only the Python standard library and distro packages (python3-tk, keyring). The Windows exe is self-contained on .NET 10 LTS with one NuGet package (ProtectedData). The Mac installer downloads a private Python and keyring over HTTPS, each checked against a pinned checksum, and carries the viewer, built from a pinned commit of Spice Client plus the patch in this repository. The Mac app has no Apple developer certificate: the installer puts it together on your Mac, and the `.dmg` holds the app that same installer made, signed "ad hoc", so its signature shows damage but not who made it. That is why macOS asks you to allow it. Both are built and tested on the maintainer's Mac (or, as a backup, built by GitHub). `scripts/release-mac.sh` uploads them only if the files in the installer match the tagged commit and the app in the `.dmg` is identical to one it makes again from that installer. They are listed in SHA256SUMS but have no build provenance. The rest of a release is built by GitHub Actions from the tagged commit on the default branch after CI passed on it, in a `release` environment only `v*` tags can deploy from, with SHA-pinned actions, SHA256SUMS and signed build provenance. Pull requests get dependency review and CodeQL; Dependabot alerts and secret scanning with push protection are on.
 
 **Changes** (newest first)
 
+- 2026-12-23, 2026.12.23: the Mac app also comes as a `.dmg`. Python's package installer and other developer tools are left out of it, and the app no longer writes into its own folder, so its signature stays valid. The release script compares the app in it with a fresh one before publishing.
 - 2026-12-22, 2026.12.22: the Mac app was added and reviewed with no open findings. Its installer checks everything it downloads against pinned checksums, the viewer is built from a pinned commit, and the viewer's signature is checked before it is installed.
 - 2026-12-08, 2026.12.08: Windows moved off .NET 8, which stopped getting security fixes on 2026-11-10, to .NET 10 LTS. The screenshot tool (dev only, not shipped) moved to Pillow 13 to clear 39 advisories. The new console address check and monitor settings were reviewed with no findings; virt-viewer's settings are rewritten atomically through an unpredictable temporary file, and the Windows monitor lookup loads user32 from System32 only. The release job runs in a GitHub `release` environment that only `v*` tags can use (2026-12-18). The monitor outline and per-VM full screen were reviewed (2026-12-18): the outline is a click-through window that never takes focus and closes after two seconds, the Windows monitor lookup (EnumDisplayMonitors, GetMonitorInfo, SetWindowPos) loads user32 from System32 only, and the new `vm_fullscreen` setting holds only true/false per VM.
 - 2026-09-29, 3.0.0: Linux TLS contexts require TLS 1.2 or newer (an old Python could negotiate 1.0/1.1).
