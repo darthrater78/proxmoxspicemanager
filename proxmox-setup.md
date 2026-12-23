@@ -1,6 +1,6 @@
 # Proxmox & App Setup
 
-This guide covers configuring Proxmox VE and connecting it to the SPICE Manager app. These steps apply to both Linux and Windows.
+This guide covers configuring Proxmox VE and connecting it to the SPICE Manager app. These steps apply to Windows, Linux and Mac. Screenshots show Windows and Linux; the Mac app's dialogs have the same fields.
 
 ---
 
@@ -11,7 +11,7 @@ The app can log in to Proxmox in two ways:
 | | API token (recommended) | Username and password |
 |---|---|---|
 | What you enter in the app | Token ID and secret | Username; the password is asked for when you connect |
-| What is saved | The secret, in the OS keyring (Linux) or DPAPI-encrypted (Windows) | Nothing: the password is never saved |
+| What is saved | The secret, in the OS keyring (Linux), the login Keychain (Mac) or DPAPI-encrypted (Windows) | Nothing: the password is never saved |
 | Access | Limited to the token's own permissions, and can be revoked on its own | Everything the user can do |
 
 Both need a user and a role. Then follow either **Option A** or **Option B**.
@@ -48,17 +48,18 @@ In the app you enter the username with its realm, such as `spice@pve` or `root@p
 
 ## Install the SPICE Client
 
-SPICE needs two separate installs, in two different places:
+SPICE needs two separate installs, in two different places. On a Mac the first is already done: the viewer comes inside the app.
 
 | Where | What | From |
 |---|---|---|
-| **Your computer**, the one running SPICE Manager | The SPICE client, virt-viewer | [spice-space.org](https://www.spice-space.org/download.html) (Windows) or your distro's packages (Linux), below |
+| **Your computer**, the one running SPICE Manager | The SPICE client, virt-viewer | [spice-space.org](https://www.spice-space.org/download.html) (Windows) or your distro's packages (Linux), below; included in the Mac app |
 | **Inside each VM** | The guest tools | The VirtIO ISO (Windows guests) or `spice-vdagent` (Linux guests); see [Change the display](#change-the-display) |
 
-The app opens each console in `remote-viewer`, which comes with **virt-viewer**. Install it on the computer you run the app on (not inside the VMs):
+On Windows and Linux, the app opens each console in `remote-viewer`, which comes with **virt-viewer**. Install it on the computer you run the app on (not inside the VMs):
 
 - **Windows** — go to [spice-space.org/download.html](https://www.spice-space.org/download.html), download the virt-viewer **Windows installer** (the x64 MSI), and run it. Restart the app afterwards so it finds `remote-viewer`.
 - **Linux** — install the `virt-viewer` package (`sudo dnf install virt-viewer` or `sudo apt install virt-viewer`). The app's first-run prerequisite check offers to install it for you; see [linux-setup.md](linux-setup.md).
+- **Mac** — nothing to install: consoles open in Proxmox SPICE Viewer, which is part of the app. See [On a Mac](README.md#on-a-mac).
 
 ---
 
@@ -68,7 +69,7 @@ The app opens each console in `remote-viewer`, which comes with **virt-viewer**.
 
 Proxmox's default console is **noVNC**: it opens in a browser tab from the web UI, works with any display type, and needs nothing installed. It's fine for installing an OS or a quick look, but it's slow for everyday desktop use and has no shared clipboard.
 
-**SPICE** opens the VM in a native window (`remote-viewer`) instead. It's smoother for day-to-day desktop work, and with the guest tools installed it adds copy and paste between your computer and the VM, a display that resizes with the window, sound, USB redirection, and multiple monitors. It needs the VM's display set to SPICE, the SPICE client on your computer, and the guest tools inside the VM. The noVNC console in Proxmox still works after you switch, if you ever need it.
+**SPICE** opens the VM in a native window instead (`remote-viewer`, or Proxmox SPICE Viewer on a Mac). It's smoother for day-to-day desktop work, and with the guest tools installed it adds copy and paste between your computer and the VM, a display that resizes with the window, sound, USB redirection, and multiple monitors. The Mac viewer doesn't have USB redirection or multiple monitors for one VM yet, and its clipboard carries text only. It needs the VM's display set to SPICE, the SPICE client on your computer (the Mac app includes it), and the guest tools inside the VM. The noVNC console in Proxmox still works after you switch, if you ever need it.
 
 > **Use SPICE only for VMs running a desktop operating system** (Windows, or Linux with a graphical desktop). Headless servers and command-line-only VMs gain nothing from it: leave their display as it is and use SSH, or the Proxmox console, for those.
 
@@ -78,7 +79,7 @@ The app lists only VMs whose display is set to SPICE. In the Proxmox web UI, for
 
 1. Select the VM and open **Hardware**.
 2. Double-click **Display** (or select it and click **Edit**).
-3. Set **Graphic card** to **SPICE**. The SPICE multi-monitor options (dual, 3 or 4 monitors) work too. Click **OK**.
+3. Set **Graphic card** to **SPICE**. The SPICE multi-monitor options (dual, 3 or 4 monitors) work too, except that the Mac viewer shows only one. Click **OK**.
 4. Restart the VM so the change applies: shut it down and start it, or use **Reboot** in Proxmox or in the app. A restart from inside the guest keeps the old display. Until then Proxmox shows the change in orange as pending.
 
 Then install the guest tools inside the VM. SPICE sessions will open without them, but won't work correctly (no clipboard, no resizing, and on Windows a basic display driver):
@@ -110,7 +111,7 @@ Enter the name, any of the hosts in the cluster, and how to log in.
 |---|---|
 | ![The Add Cluster dialog on Windows with Password selected and the username spice@pve](docs/screenshots/windows-add-cluster-password.png) | ![The Add Cluster dialog on Linux with Password selected](docs/screenshots/linux-add-cluster-password.png) |
 
-**Console connects through** decides which address the console viewer (remote-viewer) connects to. Proxmox's SPICE proxy listens on port 3128 of every node, separately from the web interface on 8006.
+**Console connects through** decides which address the console viewer connects to. Proxmox's SPICE proxy listens on port 3128 of every node, separately from the web interface on 8006.
 
 - **The host address above** (the default) uses the address from the Host URL, as the Proxmox web interface does. If this PC can reach Proxmox at all, this usually works.
 - **Proxmox's node name** lets Proxmox choose: it gives the node's own name, from its hostname setting (for example `pve1.home.arpa`). That only works if this PC can look the name up, through your DNS server or its hosts file.
@@ -121,7 +122,7 @@ Before a console opens, the app checks that the address Proxmox gave can be reac
 |---|---|
 | ![The console address check failing on Windows: Proxmox told the viewer to connect through pve1.home.arpa:3128, which this PC can't find in DNS](docs/screenshots/windows-console-unreachable.png) | ![The same message on Linux](docs/screenshots/linux-console-unreachable.png) |
 
-**Settings → Console display** chooses the monitor full-screen consoles open on (a VM can have its own, under **Monitor** in its details), whether consoles open full screen, and shows the display memory each of your monitors needs:
+**Settings → Console display** chooses the monitor consoles open on: in full screen on Windows and Linux, in a window or full screen on a Mac (a VM can have its own, under **Monitor** in its details), whether consoles open full screen, and shows the display memory each of your monitors needs:
 
 | Windows | Linux |
 |---|---|
@@ -133,7 +134,7 @@ When the app first connects to the cluster, it asks for the password:
 |---|---|
 | ![The password prompt on Windows, asking for the password of spice@pve on the cluster's host](docs/screenshots/windows-password-prompt.png) | ![The password prompt on Linux](docs/screenshots/linux-password-prompt.png) |
 
-Choose the cluster and its VMs load: every VM with the display set to SPICE shows up here. **Refresh** (F5) loads them again.
+Choose the cluster and its VMs load: every VM with the display set to SPICE shows up here. **Refresh** (F5; on a Mac, the round arrow beside the search box) loads them again.
 
 ![The main window listing the cluster's SPICE VMs, grouped by node](docs/screenshots/windows-main.png)
 
