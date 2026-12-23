@@ -36,6 +36,18 @@ updates:
     schedule:
       interval: "weekly"
 
+  # The Mac app's Python packages (macos/requirements.txt). CI doesn't build the Mac app, and the
+  # installer uses --no-deps: before merging, check whether keyring needs a new package, then
+  # build and test on a Mac.
+  - package-ecosystem: "pip"
+    directory: "/macos"
+    schedule:
+      interval: "weekly"
+    groups:
+      mac-app:
+        patterns:
+          - "*"
+
   # The screenshot tool's Python packages (tools/screenshots/requirements.txt).
   - package-ecosystem: "pip"
     directory: "/tools/screenshots"
