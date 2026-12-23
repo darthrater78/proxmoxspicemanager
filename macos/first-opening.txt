@@ -1,0 +1,12 @@
+Proxmox SPICE Manager
+
+1. Drag the app onto the Applications folder next to it.
+2. Open it from Applications. macOS says it can't check the app, because
+   it isn't registered with Apple (that takes a paid account). Click Done.
+3. Open System Settings > Privacy & Security, scroll down to the message
+   about Proxmox SPICE Manager and click Open Anyway. Confirm with your
+   password.
+
+You only do this once for each version.
+
+https://github.com/darthrater78/proxmoxspicemanager

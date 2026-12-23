@@ -11,6 +11,16 @@ to the other where the platforms allow it.
 
 ## [Unreleased]
 
+## [2026.12.23] - 2026-12-23
+
+### Added
+
+- **The Mac app as a normal download**, `Proxmox-SPICE-Manager.dmg`: open it and drag the app to Applications, no Terminal needed. macOS blocks the first opening of each version, because the app isn't registered with Apple; the README shows how to allow it. The two Terminal lines still work and don't have that block.
+
+### Changed
+
+- **The Mac installer** stops when the app is already in Applications from the `.dmg`, so there are never two copies.
+
 ## [2026.12.22] - 2026-12-22
 
 ### Added

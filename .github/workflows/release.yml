@@ -173,7 +173,7 @@ jobs:
             echo "Release ${GITHUB_REF_NAME}" > release-notes.md
           fi
 
-      # A draft: scripts/release-mac.sh adds the Mac installer, built and tested on a Mac of ours,
+      # A draft: scripts/release-mac.sh adds the Mac installer and .dmg, built and tested on a Mac of ours,
       # and publishes it; mac-backup.yml does that on GitHub's Mac when ours isn't available
       - name: Create draft GitHub release
         env:

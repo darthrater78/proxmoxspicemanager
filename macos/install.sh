@@ -35,6 +35,9 @@ case "$(ps -axo command=)" in
   *"$APP/Contents/MacOS/python"*) die "$APP_NAME is open. Quit it, then try again." ;;
   *"$APP/Contents/Helpers/"*) die "A console is open. Close it, then try again." ;;
 esac
+if [ "$(bundle_id "/Applications/$APP_NAME.app")" = "$BUNDLE_ID" ]; then
+  die "$APP_NAME is already in /Applications, from the .dmg file. Update it with a new .dmg, or drag it to the Trash and try again."
+fi
 
 umask 077
 mkdir -p "$FOLDER"
@@ -66,7 +69,7 @@ rm "$new/Resources/app/mac-viewer.tar.gz"
 codesign --verify --deep --strict "$new/Helpers/Proxmox SPICE Viewer.app" || die "The viewer is damaged. Download the installer again. Nothing was changed."
 
 echo "Installing Keychain support..."
-"$py" -I -m pip install --quiet --disable-pip-version-check --no-input --no-cache-dir --no-warn-script-location --require-hashes \
+"$py" -I -m pip install --quiet --disable-pip-version-check --no-input --no-cache-dir --no-compile --no-warn-script-location --require-hashes \
   --only-binary=:all: --no-deps -r "$new/Resources/app/requirements.txt" \
   || die "Couldn't install Keychain support (it comes from pypi.org). Nothing was changed."
 
@@ -74,7 +77,7 @@ sips -s format icns "$new/Resources/app/icon.png" --out "$new/Resources/app.icns
 cat > "$new/MacOS/launch" <<'L'
 #!/bin/sh
 here="$(cd "$(dirname "$0")" && pwd)" || exit 1
-exec "$here/python" -I "$here/../Resources/app/proxmox-spice-manager.py" "$@"
+exec "$here/python" -I -B "$here/../Resources/app/proxmox-spice-manager.py" "$@"
 L
 chmod 755 "$new/MacOS/launch"
 cat > "$new/Info.plist" <<P
@@ -95,6 +98,8 @@ cat > "$new/Info.plist" <<P
 </dict></plist>
 P
 plutil -lint "$new/Info.plist" >/dev/null || die "Couldn't describe the app to macOS. Nothing was changed."
+# Python's compiled files are made now, and never later (-B above): changing a signed app breaks its signature
+"$py" -I -m compileall -q -f -s "$new" --invalidation-mode unchecked-hash "$new/lib/python3.13" || die "Couldn't prepare Python. Nothing was changed."
 # It must start before it replaces a version that works
 "$py" -I -c 'import keyring, ssl, tkinter' || die "The new app doesn't start on this Mac. Nothing was changed."
 
