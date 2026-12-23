@@ -1,6 +1,6 @@
 # Linux Setup
 
-A walkthrough for installing and running Proxmox SPICE Manager on Fedora and Debian/Ubuntu. For Proxmox server configuration and first-run app setup, see [proxmox-setup.md](proxmox-setup.md).
+A walkthrough for installing and running Proxmox SPICE Manager on Fedora and Debian/Ubuntu. On a Mac, see [On a Mac](README.md#on-a-mac) instead. For Proxmox server configuration and first-run app setup, see [proxmox-setup.md](proxmox-setup.md).
 
 ---
 

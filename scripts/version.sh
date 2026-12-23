@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print the app version, after checking that every place declaring it agrees.
-# Windows and Linux share one version number (see CHANGELOG.md).
+# The Windows, Linux and Mac apps share one version number (see CHANGELOG.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

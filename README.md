@@ -2,7 +2,7 @@
 
 Open SPICE consoles to your Proxmox VE virtual machines from a desktop app, without the browser.
 
-Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a native window instead: smoother for everyday desktop use, with a shared clipboard, a display that resizes with the window, sound, USB redirection and multiple monitors. It's meant for VMs running a desktop operating system; use SSH for headless servers. See [SPICE or noVNC?](proxmox-setup.md#spice-or-novnc)
+Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a native window instead: smoother for everyday desktop use, with a shared clipboard, a display that resizes with the window, sound, USB redirection and multiple monitors (the last two [not on a Mac](#on-a-mac) yet). It's meant for VMs running a desktop operating system; use SSH for headless servers. See [SPICE or noVNC?](proxmox-setup.md#spice-or-novnc)
 
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -57,13 +57,14 @@ Then open **Proxmox SPICE Manager** from Spotlight.
 - **Update:** close the app and any consoles, then install the new version the same way. Your settings are kept.
 - **Uninstall:** drag the app to the Trash. The download is in Applications; the Terminal lines put it in the Applications folder in your home folder.
 - **Switching from one way to the other:** drag the old copy to the Trash first. Your settings are kept.
-- **Several monitors:** choose where consoles open under Settings → Console display, or for one VM under **Monitor** in its details.
+- **What the Mac viewer can't do yet:** USB redirection, and more than one monitor for the same VM. The shared clipboard carries text only.
+- **Several monitors on your Mac:** choose where consoles open under Settings → Console display, or for one VM under **Monitor** in its details.
 
 The first time you connect to a server, the viewer shows what it is about to open, with **Share clipboard** already ticked. Tick **Don't ask again for this server** to skip that screen from then on; the viewer's own Settings (⌘,) can bring it back.
 
 The viewer, Proxmox SPICE Viewer, is [Spice Client](https://github.com/nlink-jp/spice-client) by nlink-jp (MIT) with the changes in [`macos/viewer/`](macos/viewer/spice-client.patch): clipboard sharing on by default, "Don't ask again", opening on a chosen monitor, and closing when the session ends. Its licences are inside the app.
 
-On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches.
+On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches. ⌘-click selects several VMs. The single keys listed under [Features](#features) work too.
 
 To build it yourself, run `bash scripts/build-mac.sh` for the installer, then `bash scripts/build-mac-dmg.sh` for the `.dmg`. That needs Apple's Command Line Tools with a macOS 26 SDK (`xcode-select --install`).
 
@@ -73,10 +74,10 @@ To build it yourself, run `bash scripts/build-mac.sh` for the installer, then `b
 - **Every SPICE-enabled VM** across a cluster's nodes, grouped by node or in one flat list; search, filter to running or stopped, and sort by any column
 - **One-click consoles** from a VM's Connect button, a double-click or Enter. The console address is checked first, with a clear message and a fix when this PC can't reach it
 - **Guest addresses** per network adapter from the QEMU guest agent, with an IPv6 toggle
-- **Power and snapshots:** start, shut down, reboot, force stop, and create, roll back or delete snapshots; select several VMs with Ctrl- or Shift-click to act on them together. The list refreshes as soon as Proxmox finishes the task
-- **Keyboard shortcuts:** Enter opens the console, S starts, Shift+S shuts down, R reboots, P opens snapshots, Ctrl+. force stops, / searches, F5 refreshes
+- **Power and snapshots:** start, shut down, reboot, force stop, and create, roll back or delete snapshots; select several VMs with Ctrl-click (⌘-click on a Mac) or Shift-click to act on them together. The list refreshes as soon as Proxmox finishes the task
+- **Keyboard shortcuts:** Enter opens the console, S starts, Shift+S shuts down, R reboots, P opens snapshots, Ctrl+. force stops, / searches, F5 refreshes ([on a Mac](#on-a-mac), also with ⌘)
 - **Notes** of your own per VM, alongside the VM's notes from Proxmox
-- **Console display:** the monitor full-screen consoles open on and whether they open full screen, app-wide or per VM, an outline that shows which screen a monitor number is, and the display memory a VM needs for your screen
+- **Console display:** the monitor consoles open on (on Windows and Linux, in full screen only) and whether they open full screen, app-wide or per VM, an outline that shows which screen a monitor number is, and the display memory a VM needs for your screen
 - **Five themes and seven accent colours**
 - **Import and export** of clusters, between machines and between the apps
 - **App menu entries:** the app itself (Linux `.desktop` file, Windows Start Menu), and on Linux one entry per VM that opens its console directly (`--connect "<cluster>" <vmid>`)
@@ -115,11 +116,11 @@ Snapshots for a VM, with Create, Delete and Rollback:
 |---|---|
 | ![The Snapshots dialog on Windows showing three snapshots for win11-dev, newest first](docs/screenshots/windows-snapshots.png) | ![The same dialog on Linux](docs/screenshots/linux-snapshots.png) |
 
-Screenshots use mock clusters; [`tools/screenshots/`](tools/screenshots/README.md) renders them.
+Screenshots use mock clusters; [`tools/screenshots/`](tools/screenshots/README.md) renders the Windows and Linux ones.
 
 ## Security
 
-- **Token secrets** are kept in the OS keyring on Linux (GNOME Keyring, KDE Wallet, …), in the login Keychain on a Mac, and encrypted with DPAPI on Windows, which only your Windows account can decrypt. Neither app writes a secret to its config file in plain text.
+- **Token secrets** are kept in the OS keyring on Linux (GNOME Keyring, KDE Wallet, …), in the login Keychain on a Mac, and encrypted with DPAPI on Windows, which only your Windows account can decrypt. None of the apps writes a secret to its config file in plain text.
 - **Passwords** are never saved. The app asks when it connects, keeps Proxmox's login ticket in memory, and renews it every hour.
 - **Certificates:** one signed by a CA your system trusts just works. Proxmox's self-signed certificate is shown with its SHA-256 fingerprint the first time; compare it with Node → System → Certificates in Proxmox, confirm, and the app pins it for that cluster, like an SSH host key. A different certificate later brings up a warning before anything is sent. Plain `http://` hosts are refused.
 - **Export files** contain secrets in plain text. Keep them safe and delete them once imported.
@@ -148,10 +149,10 @@ How the apps were built with regard to security, in statements you can check aga
 
 - **What is trusted.** The only server is the Proxmox host in a cluster's Host URL, over `https://` only (plain `http://` is refused). Its certificate is either signed by a CA the system trusts or pinned by SHA-256 fingerprint after you confirm it; the pin is checked during the TLS handshake, before a token or password is sent. TLS 1.2 is the minimum. Permissions are Proxmox's own: the apps can do only what the token or user can.
 - **Stored at rest:**
-  - *Config* (`connections.json`, owner-only on Linux): clusters, settings and notes, no secret in plain text.
+  - *Config* (`connections.json`, owner-only on Linux and Mac): clusters, settings and notes, no secret in plain text.
   - *API token secrets:* the OS keyring on Linux; the login Keychain on a Mac; DPAPI-encrypted for your Windows account on Windows.
   - *Passwords:* never stored. Proxmox's login ticket is kept in memory only and renewed hourly.
-  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux and Mac; in your own temp folder on Windows), and deleted by remote-viewer once read. On a Mac, the viewer leaves the file in place, so the app starts a small process that deletes it after 60 seconds, even if the app is closed first; the ticket itself expires sooner.
+  - *Console files* (`.vv`): carry a one-time SPICE ticket, are created with an unpredictable name (owner-only on Linux and Mac; in your own temp folder on Windows), and deleted by remote-viewer once read. On a Mac the viewer leaves the file in place, so the app starts a small process that deletes it after 60 seconds, even if the app is closed first; the ticket itself expires sooner.
   - *remote-viewer's settings file:* the apps write only monitor numbers and VM UUIDs into it, nothing secret.
   - *Debug log* (off each time the app starts, so it never stays on after the app closes): events and timings, never secrets, tickets or passwords. *Open log folder* shows where it is; *Clear debug log* deletes it.
   - *Export files* hold token secrets in plain text, by design; the app warns before writing one.
@@ -187,10 +188,11 @@ The config holds your clusters, theme, accent and VM notes. **Import** renames a
 | Console opens black, or no shared clipboard | Install the guest tools inside the VM: `virtio-win-guest-tools.exe` from the VirtIO ISO on Windows, `spice-vdagent` on Linux (it needs a graphical session). See [proxmox-setup.md](proxmox-setup.md#change-the-display) |
 | "Unable to connect to the graphic server" | The viewer couldn't reach the console address Proxmox gave. The app now checks it first and says which address failed; see [Console connects through](proxmox-setup.md#app-setup). Port 3128 must be open from this PC to Proxmox |
 | Console has bars at the sides, or won't resize to the window | The VM's display memory is too small for the screen: see Settings → Console display for the amount, set it in Proxmox (VM → Hardware → Display → Memory), and stop and start the VM. Resizing also needs the guest tools |
-| Full screen opens on the wrong monitor | Settings → Console display → Full-screen monitor, or Monitor in the VM's details; the outline shows which screen each number is |
+| The console opens on the wrong monitor | Settings → Console display, or Monitor in the VM's details; the outline shows which screen each number is |
 | Choosing a monitor changes nothing (Linux, Windows) | The monitor applies only in full screen: tick Open full screen in the VM's details, or Open consoles full screen in Settings → Console display |
-| remote-viewer not found | Install virt-viewer (Getting started, step 2) and restart the app |
-| The viewer is missing (Mac) | Run the [installer](#on-a-mac) again |
+| remote-viewer not found (Linux, Windows) | Install virt-viewer (Getting started, step 2) and restart the app |
+| macOS won't open the app | Expected the first time you open each version from the `.dmg`: allow it in System Settings, as shown [above](#on-a-mac) |
+| The viewer is missing (Mac) | [Install the app](#on-a-mac) again, the same way as before |
 
 **Shut down** asks the guest OS to shut down (it must handle ACPI). **Force stop** ends the VM at once, like pulling the plug.
 
@@ -201,12 +203,13 @@ pip install -r requirements-dev.txt
 bash scripts/check.sh    # version agreement, changelog entry, Python lint, shellcheck
 bash scripts/build.sh    # Windows exe into dist/ (needs the .NET 10 SDK; works on Linux too)
 bash scripts/build-mac.sh    # Mac installer into dist/ (needs a Mac, see On a Mac)
+bash scripts/build-mac-dmg.sh    # the .dmg, made from that installer
 ```
 
 - `windows/`: the Windows app (C#, WPF, .NET 10)
 - `proxmox-spice-manager.py`: the Linux and Mac app, one standalone file (Python, tkinter)
-- `macos/`: the Mac installer, and the viewer's changes
-- `scripts/`: the checks and build, used by CI and locally
-- `tools/screenshots/`: renders both apps with mock data
+- `macos/`: the Mac installer, the viewer's changes, and the text and licences that go in the `.dmg`
+- `scripts/`: the checks, builds, Mac tests and Mac release step, used by CI and locally
+- `tools/screenshots/`: renders the Windows and Linux apps with mock data
 
-The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. GitHub makes a draft release; `bash scripts/release-mac.sh vX.Y.Z` on a Mac adds the Mac installer from `dist/` and publishes it. Without a Mac at hand, `gh workflow run mac-backup.yml --ref vX.Y.Z` has GitHub build it instead. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.
+The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. GitHub makes a draft release; `bash scripts/release-mac.sh vX.Y.Z` on a Mac adds the Mac installer and `.dmg` from `dist/` and publishes it. Without a Mac at hand, `gh workflow run mac-backup.yml --ref vX.Y.Z` has GitHub build and publish them instead. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.

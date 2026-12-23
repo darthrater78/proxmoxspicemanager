@@ -3,9 +3,9 @@
 Proxmox SPICE Connection Manager — Linux and macOS
 A GUI app to manage and launch SPICE console sessions to Proxmox VMs.
 Connections are saved to ~/.config/proxmox-spice/connections.json
-On a Mac, macos/install.sh installs the app and all it needs.
+On a Mac, the .dmg or macos/install.sh installs the app and all it needs.
 
-Dependencies: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
+Dependencies on Linux: python3-tkinter, python3-keyring, remote-viewer (virt-viewer)
 
 Install on Fedora:  sudo dnf install python3-tkinter python3-keyring virt-viewer
 Install on Debian:  sudo apt install python3-tk python3-keyring virt-viewer

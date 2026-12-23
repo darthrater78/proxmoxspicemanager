@@ -1,6 +1,6 @@
 # Screenshots
 
-Renders both apps on Linux, so screenshots and design reviews need neither a
+Renders the Windows and Linux apps, on Linux, so screenshots and design reviews need neither a
 Windows machine nor a Proxmox cluster. Each harness runs the app's real main
 window, fills it with the same mock clusters and VMs (nothing touches a network,
 a keyring or your own config), and saves PNGs:
@@ -22,6 +22,10 @@ skipped with a warning. Everything else goes in
 `~/.cache/proxmox-spice-screenshots/`: font downloads (checked against pinned
 SHA-256 hashes), a Python venv with `requirements.txt`, a Wine prefix of its
 own, and the build. A first run takes under a minute.
+
+The Mac app's look only shows on a Mac, so this tool can't render it:
+`docs/screenshots/mac-main.png` is made separately and has to be replaced by hand
+after a change to the Mac look.
 
 ## Output
 
