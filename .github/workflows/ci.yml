@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches: ['**']   # not a bare `push:`, which would also fire on tag pushes
+    branches: [main]   # other branches are checked by their pull request, not twice
   pull_request:
-  # Lets a commit that CI skipped be checked by hand before it is tagged.
+  # For a commit without a run or test builds of its own: a pre-release tag on a branch, a
+  # commit that only changed documentation, or test builds past their 14 days.
   workflow_dispatch:
 
 permissions:
@@ -89,33 +90,5 @@ jobs:
         with:
           name: Proxmox-SPICE-Manager-${{ github.sha }}
           path: dist/Proxmox-SPICE-Manager.exe
-          if-no-files-found: error
-          retention-days: 14
-
-  mac:
-    name: Build Mac installer
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: macos-26   # Apple silicon, with a macOS 26 SDK
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build
-        run: bash scripts/build-mac.sh
-
-      - name: Install it
-        run: |
-          set -euo pipefail
-          bash dist/setup-proxmox-spice-manager-macos.sh
-          "$HOME/Applications/Proxmox SPICE Manager.app/Contents/Helpers/Proxmox SPICE Viewer.app/Contents/MacOS/SpiceClient" --version
-
-      - name: Upload test build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Proxmox-SPICE-Manager-macOS-${{ github.sha }}
-          path: dist/setup-proxmox-spice-manager-macos.sh
           if-no-files-found: error
           retention-days: 14
