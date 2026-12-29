@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Adds the Mac installer and .dmg in dist/ to a draft release and publishes the release.
-#   bash scripts/release-mac.sh v2026.12.23            # --check only compares, and changes nothing
+#   bash scripts/release-mac.sh v2026.12.28            # --check only compares, and changes nothing
 # What is published are the very files that were tested. Every file of ours in the installer must be
 # the one in the tagged commit, and the app in the .dmg the same as that installer makes.
 # release.yml makes the draft when the tag is pushed.

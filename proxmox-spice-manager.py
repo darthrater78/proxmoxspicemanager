@@ -10,7 +10,7 @@ Dependencies on Linux: python3-tkinter, python3-keyring, remote-viewer (virt-vie
 Install on Fedora:  sudo dnf install python3-tkinter python3-keyring virt-viewer
 Install on Debian:  sudo apt install python3-tk python3-keyring virt-viewer
 
-VERSION 2026.12.23
+VERSION 2026.12.28
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ from tkinter import ttk, messagebox, filedialog
 from tkinter import font as tkfont
 
 APP_ID = "proxmox-spice-manager"
-APP_VERSION = "2026.12.23"
+APP_VERSION = "2026.12.28"
 REPO_URL = "https://github.com/darthrater78/proxmoxspicemanager"
 
 IS_MAC = sys.platform == "darwin"

@@ -7,7 +7,7 @@ Proxmox's default noVNC console runs in a browser tab. SPICE opens the VM in a n
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Current version: 2026.12.23** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.23) · [Changelog](CHANGELOG.md)
+**Current version: 2026.12.28** · [GitHub](https://github.com/darthrater78/proxmoxspicemanager) · [Release notes](https://github.com/darthrater78/proxmoxspicemanager/releases/tag/v2026.12.28) · [Changelog](CHANGELOG.md)
 
 ![The Windows app: clusters on the left, the VMs of the selected cluster grouped by node, and the selected VM's details and actions on the right](docs/screenshots/windows-main.png)
 
@@ -62,7 +62,7 @@ Then open **Proxmox SPICE Manager** from Spotlight.
 
 The first time you connect to a server, the viewer shows what it is about to open, with **Share clipboard** already ticked. Tick **Don't ask again for this server** to skip that screen from then on; the viewer's own Settings (⌘,) can bring it back.
 
-The viewer, Proxmox SPICE Viewer, is [Spice Client](https://github.com/nlink-jp/spice-client) by nlink-jp (MIT) with the changes in [`macos/viewer/`](macos/viewer/spice-client.patch): clipboard sharing on by default, "Don't ask again", opening on a chosen monitor, and closing when the session ends. Its licences are inside the app.
+The viewer, Proxmox SPICE Viewer, is [Spice Client](https://github.com/nlink-jp/spice-client) by nlink-jp (MIT) with the changes in [`macos/viewer/`](macos/viewer/spice-client.patch): clipboard sharing on by default, "Don't ask again", opening on a chosen monitor, closing when the session ends, and a fix for pictures drawn upside down. Its licences are inside the app.
 
 On a Mac the shortcuts use Command: ⌘S starts, ⇧⌘S shuts down, ⌘R reboots, ⌘P opens snapshots, ⌘. force stops, ⌘F searches. ⌘-click selects several VMs. The single keys listed under [Features](#features) work too.
 
@@ -212,4 +212,4 @@ bash scripts/build-mac-dmg.sh    # the .dmg, made from that installer
 - `scripts/`: the checks, builds, Mac tests and Mac release step, used by CI and locally
 - `tools/screenshots/`: renders the Windows and Linux apps with mock data
 
-The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. GitHub makes a draft release; `bash scripts/release-mac.sh vX.Y.Z` on a Mac adds the Mac installer and `.dmg` from `dist/` and publishes it. Without a Mac at hand, `gh workflow run mac-backup.yml --ref vX.Y.Z` has GitHub build and publish them instead. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.
+The apps are kept alike in behaviour, and in look except for the Mac's own layout. The version is declared in `windows/ProxmoxSpiceManager.csproj` and in `APP_VERSION` plus the docstring of `proxmox-spice-manager.py`, and `scripts/version.sh` fails if they disagree. To release, merge a version bump with its `CHANGELOG.md` entry, then push a `vX.Y.Z` tag on `main`. GitHub makes a draft release; `bash scripts/release-mac.sh vX.Y.Z` on a Mac adds the Mac installer and `.dmg` from `dist/` and publishes it. Without a Mac at hand, `gh workflow run mac-backup.yml --ref vX.Y.Z` has GitHub build and publish them instead. The same command with a branch name only tests and builds them, to try before merging. A `vX.Y.Z-dev.N` tag on a branch builds a pre-release.

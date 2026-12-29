@@ -3,7 +3,7 @@
 # It is Spice Client (https://github.com/nlink-jp/spice-client, MIT) at a fixed commit plus
 # macos/viewer/spice-client.patch. Needs a Mac with Apple silicon and Apple's Command Line Tools
 # with a macOS 26 SDK; not Xcode.
-#   bash scripts/build-mac-viewer.sh          # --test also runs the viewer's own tests
+#   bash scripts/build-mac-viewer.sh          # --test also runs the tests of the viewer and of its SPICE library
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
@@ -50,7 +50,12 @@ done
 export SDKROOT="$sdk"
 build=(--disable-sandbox -c release --scratch-path "$work/build" --sdk "$sdk")
 swift build "${build[@]}"
-if [ "${1:-}" = --test ]; then swift test --disable-sandbox --scratch-path "$work/test" --sdk "$sdk"; fi
+if [ "${1:-}" = --test ]; then
+  swift test --disable-sandbox --scratch-path "$work/test" --sdk "$sdk"
+  # The library is a package of its own, so the line above leaves its tests out. These two read and draw the pictures.
+  swift test --disable-sandbox --package-path Vendor/SwiftSpice --scratch-path "$work/test-library" --sdk "$sdk" \
+    --filter 'SpiceCodecsTests|SpiceCoreTests'
+fi
 bin="$(swift build "${build[@]}" --show-bin-path)"
 
 app="$work/$NAME.app"

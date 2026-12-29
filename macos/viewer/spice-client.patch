@@ -669,3 +669,56 @@ index fa724c6..2be2542 100644
 +case "$1" in *SpiceMetalCompositor/*) name=SwiftSpice_SpiceMetalCompositor ;; *) name=SwiftSpice_SwiftSpice ;; esac
 +: > "$2"
 +cp "$(dirname "$0")/Prebuilt/$name.metallib" "$3"
+diff --git a/Vendor/SwiftSpice/Sources/SpiceCodecs/QUICDecoder.swift b/Vendor/SwiftSpice/Sources/SpiceCodecs/QUICDecoder.swift
+index c1a8643..68ec532 100644
+--- a/Vendor/SwiftSpice/Sources/SpiceCodecs/QUICDecoder.swift
++++ b/Vendor/SwiftSpice/Sources/SpiceCodecs/QUICDecoder.swift
+@@ -90,7 +90,8 @@ package struct SpiceQUICDecoder: SpiceImageDecoder {
+             width: width,
+             height: height,
+             bytesPerRow: width * 4,
+-            topDown: false,
++            // spice-server encodes every QUIC image top row first, bottom-up sources too
++            topDown: true,
+             alphaMode: decoded.sourceType == 5 ? .straight : .opaque,
+             pixelsBGRA: decoded.pixelsBGRA
+         )
+diff --git a/Vendor/SwiftSpice/Tests/SpiceCodecsTests/QUICDecoderTests.swift b/Vendor/SwiftSpice/Tests/SpiceCodecsTests/QUICDecoderTests.swift
+index 33b8205..5f2f26d 100644
+--- a/Vendor/SwiftSpice/Tests/SpiceCodecsTests/QUICDecoderTests.swift
++++ b/Vendor/SwiftSpice/Tests/SpiceCodecsTests/QUICDecoderTests.swift
+@@ -17,7 +17,7 @@ struct QUICDecoderTests {
+             )
+             #expect(decoded.width == fixture.width)
+             #expect(decoded.height == fixture.height)
+-            #expect(!decoded.topDown)
++            #expect(decoded.topDown)
+             #expect(decoded.alphaMode == (fixture.format == "rgba" ? .straight : .opaque))
+             #expect(decoded.pixelsBGRA == expected, Comment(rawValue: fixture.generator))
+         }
+diff --git a/Vendor/SwiftSpice/Tests/SpiceCoreTests/DisplayChannelTests.swift b/Vendor/SwiftSpice/Tests/SpiceCoreTests/DisplayChannelTests.swift
+index 7df7920..9abec7f 100644
+--- a/Vendor/SwiftSpice/Tests/SpiceCoreTests/DisplayChannelTests.swift
++++ b/Vendor/SwiftSpice/Tests/SpiceCoreTests/DisplayChannelTests.swift
+@@ -3179,7 +3179,7 @@ struct DisplayChannelTests {
+         }
+     }
+ 
+-    @Test func decodesAndCommitsRealQUICWithBottomUpRows() async throws {
++    @Test func decodesAndCommitsRealQUICWithTopDownRows() async throws {
+         let compressed = try #require(Data(base64Encoded:
+             "UVVJQwAAAAADAAAABwAAAAUAAAAAgICAAAARAAAAQADrWlqj21pvW9bb1noBut62UlVc1+PJalyyGk9WD5DVeNOvJavjKWqcshpPVsaT1XhZfYCsGuf9OpPVeIo1nqzGIKvxZL9OVh+eosZ5q/FkNTxZjSdW48lqAAAAQAAAAAA="
+         ))
+@@ -3221,11 +3221,7 @@ struct DisplayChannelTests {
+         _ = try await channel.processNext()
+         _ = try await channel.processNext()
+ 
+-        var expected = Data(capacity: reference.count)
+-        let rowBytes = 7 * 4
+-        for row in (0..<5).reversed() {
+-            expected.append(reference[(row * rowBytes)..<((row + 1) * rowBytes)])
+-        }
++        var expected = reference
+         for alphaOffset in stride(from: 3, to: expected.count, by: 4) {
+             expected[alphaOffset] = 0xff
+         }

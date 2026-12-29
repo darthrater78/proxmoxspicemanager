@@ -11,6 +11,12 @@ to the other where the platforms allow it.
 
 ## [Unreleased]
 
+## [2026.12.28] - 2026-12-28
+
+### Fixed
+
+- **Upside-down consoles on a Mac.** Pictures the server sends in SPICE's QUIC format, mostly photos such as a desktop background, were drawn bottom to top. The mistake is in the version of the SwiftSpice library our viewer is built with. It is fixed in our copy, the same way SwiftSpice fixed it in 0.4.4. The Windows and Linux apps use a different viewer and never had it.
+
 ## [2026.12.23] - 2026-12-23
 
 ### Added
